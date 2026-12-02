@@ -233,9 +233,13 @@ Column {
       MouseArea {
         objectName: "processPasteGuard"
         anchors.fill: parent
-        // Keep the grab while middle is held: the text input pastes on a
-        // middle release it receives after taking another button's press.
-        acceptedButtons: pressed ? Qt.AllButtons : Qt.MiddleButton
+        // Take every press made while middle is held, even from outside:
+        // the text input pastes on a middle release it holds the grab for.
+        // Other presses pass through to the field.
+        acceptedButtons: Qt.AllButtons
+        // pressedButtons already includes this press; the rest were held.
+        function takes(mouse) { return ((mouse.buttons | (pressedButtons & ~mouse.button)) & Qt.MiddleButton) !== 0 }
+        onPressed: function (mouse) { mouse.accepted = takes(mouse) }
       }
       Keys.onEscapePressed: function (event) {
         if (root.query !== "") root.query = ""
