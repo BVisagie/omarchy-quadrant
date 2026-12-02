@@ -47,7 +47,7 @@ ShellRoot {
       valueHeader: "CPU"
     }
   }
-  SignalSpy { id: clickSpy; signalName: "clicked" }
+  SignalSpy { id: doubleSpy; signalName: "doubleClicked" }
   TestCase {
     name: "ProcessExploration"
     when: testWindow.visible
@@ -347,23 +347,49 @@ ShellRoot {
       compare(roster.query, "q")
       verify(roster.searchFocused)
     }
-    function test_search_field_swallows_middle_click() {
+    // The text input pastes on any middle release it holds the grab for, so
+    // the guard takes every press and does the field's pointer editing.
+    function test_guard_takes_every_press_data() {
+      return [{ tag: "left", button: Qt.LeftButton }, { tag: "middle", button: Qt.MiddleButton },
+              { tag: "right", button: Qt.RightButton }]
+    }
+    function test_guard_takes_every_press(data) {
       roster.focusSearch()
       tryCompare(roster, "searchFocused", true)
-      var guard = findChild(searchField(), "processPasteGuard")
-      verify(guard !== null, "middle-click guard exists")
-      clickSpy.target = guard
-      clickSpy.clear()
       var field = searchField()
-      mouseClick(field, field.width / 2, field.height / 2, Qt.MiddleButton)
-      compare(clickSpy.count, 1, "the guard, not the text input, takes the middle button")
-      keyClick(Qt.Key_Q)
-      mouseClick(field, 2, field.height / 2, Qt.LeftButton)
-      verify(field.activeFocus, "left click still reaches the field")
-      compare(field.cursorPosition, 0, "left click still places the cursor")
-      verify(!guard.pressed, "the guard lets left presses through")
-      mouseDoubleClickSequence(field, 2, field.height / 2, Qt.LeftButton)
-      compare(field.selectedText, "q", "double-click still selects a word")
+      var guard = findChild(field, "processPasteGuard")
+      verify(guard !== null, "middle-click guard exists")
+      mousePress(field, field.width / 2, field.height / 2, data.button)
+      verify(guard.pressed, "the guard, not the text input, holds the grab")
+      mouseRelease(field, field.width / 2, field.height / 2, data.button)
+      compare(field.text, "")
+      verify(field.activeFocus)
+    }
+    function test_guard_places_cursor_and_selects() {
+      roster.focusSearch()
+      tryCompare(roster, "searchFocused", true)
+      var field = searchField()
+      var guard = findChild(field, "processPasteGuard")
+      var y = field.height / 2
+      function xAt(n) { for (var x = 0; x < field.width; x++) if (field.positionAt(x, y) === n) return x + 1; return -1 }
+      keyClick(Qt.Key_A); keyClick(Qt.Key_B); keyClick(Qt.Key_Space); keyClick(Qt.Key_C)
+      field.focus = false
+      mouseClick(field, 2, y, Qt.LeftButton)
+      verify(field.activeFocus, "a click focuses the field")
+      compare(field.cursorPosition, 0, "a click places the cursor")
+      mouseClick(field, field.width - 4, y, Qt.LeftButton, Qt.ShiftModifier)
+      compare(field.selectedText, "ab c", "shift-click extends the selection")
+      mousePress(field, 2, y, Qt.LeftButton)
+      mouseMove(field, xAt(2), y, -1, Qt.LeftButton)
+      mouseRelease(field, xAt(2), y, Qt.LeftButton)
+      compare(field.selectedText, "ab", "dragging selects")
+      doubleSpy.target = guard
+      doubleSpy.clear()
+      wait(500)
+      mouseDoubleClickSequence(field, xAt(3), y, Qt.LeftButton)
+      compare(doubleSpy.count, 1, "the guard keeps the double-click")
+      compare(field.selectedText, "c", "double-click selects a word")
+      compare(roster.query, "ab c")
     }
     function test_middle_button_stays_with_guard_data() {
       return [{ tag: "middle first", first: Qt.MiddleButton, second: Qt.LeftButton },
@@ -386,17 +412,6 @@ ShellRoot {
       verify(!guard.pressed)
       keyClick(Qt.Key_Q)
       compare(field.text, "q", "the field still takes typing afterwards")
-    }
-    // Qt Quick Test reports only the pressed button, not every held one, so
-    // a middle press that started outside the field is checked directly.
-    function test_guard_takes_presses_while_middle_is_held() {
-      roster.focusSearch()
-      tryCompare(roster, "searchFocused", true)
-      var guard = findChild(searchField(), "processPasteGuard")
-      verify(guard.takes({ button: Qt.LeftButton, buttons: Qt.LeftButton | Qt.MiddleButton }), "left with middle held")
-      verify(guard.takes({ button: Qt.RightButton, buttons: Qt.RightButton | Qt.MiddleButton }), "right with middle held")
-      verify(!guard.takes({ button: Qt.LeftButton, buttons: Qt.LeftButton }), "a plain left press reaches the field")
-      verify(!guard.takes({ button: Qt.RightButton, buttons: Qt.RightButton }), "a plain right press reaches the field")
     }
     function test_search_field_has_no_context_menu() {
       // Offscreen never opens the menu, so check that the field has none.
