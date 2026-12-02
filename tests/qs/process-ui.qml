@@ -1,6 +1,7 @@
 //@ pragma OmarchyLoadPatch
 import QtQuick
 import QtQuick.Window
+import QtQuick.Controls as Controls
 import Quickshell
 import QtTest
 import qs.Ui as Ui
@@ -46,6 +47,7 @@ ShellRoot {
       valueHeader: "CPU"
     }
   }
+  SignalSpy { id: clickSpy; signalName: "clicked" }
   TestCase {
     name: "ProcessExploration"
     when: testWindow.visible
@@ -327,6 +329,45 @@ ShellRoot {
       compare(searchField().text, "q")
       roster.expanded = false
       tryVerify(function () { return searchField() === null }, 1000, "Show less removes the field")
+    }
+    // Qt reads the whole clipboard before maximumLength trims it, so the
+    // field accepts no paste: shortcuts, middle-click and the context menu.
+    function test_search_field_rejects_paste_data() {
+      return [{ tag: "Ctrl+V", key: Qt.Key_V, mods: Qt.ControlModifier },
+              { tag: "Shift+Insert", key: Qt.Key_Insert, mods: Qt.ShiftModifier },
+              { tag: "Paste key", key: Qt.Key_Paste, mods: Qt.NoModifier }]
+    }
+    function test_search_field_rejects_paste(data) {
+      Quickshell.clipboardText = "pasted-" + "x".repeat(100000)
+      roster.focusSearch()
+      tryCompare(roster, "searchFocused", true)
+      keyClick(Qt.Key_Q)
+      keyClick(data.key, data.mods)
+      compare(searchField().text, "q")
+      compare(roster.query, "q")
+      verify(roster.searchFocused)
+    }
+    function test_search_field_swallows_middle_click() {
+      roster.focusSearch()
+      tryCompare(roster, "searchFocused", true)
+      var guard = findChild(searchField(), "processPasteGuard")
+      verify(guard !== null, "middle-click guard exists")
+      compare(guard.acceptedButtons, Qt.MiddleButton)
+      clickSpy.target = guard
+      clickSpy.clear()
+      var field = searchField()
+      mouseClick(field, field.width / 2, field.height / 2, Qt.MiddleButton)
+      compare(clickSpy.count, 1, "the guard, not the text input, takes the middle button")
+      keyClick(Qt.Key_Q)
+      mouseClick(field, 2, field.height / 2, Qt.LeftButton)
+      verify(field.activeFocus, "left click still reaches the field")
+      compare(field.cursorPosition, 0, "left click still places the cursor")
+    }
+    function test_search_field_has_no_context_menu() {
+      // Offscreen never opens the menu, so check that the field has none.
+      roster.focusSearch()
+      tryCompare(roster, "searchFocused", true)
+      compare(searchField().Controls.ContextMenu.menu, null, "no menu offers Paste")
     }
     function test_tab_out_of_search_survives_panel_reset() {
       fakePanel.resetOnSwitch = true
