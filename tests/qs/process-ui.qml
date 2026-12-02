@@ -363,6 +363,28 @@ ShellRoot {
       verify(field.activeFocus, "left click still reaches the field")
       compare(field.cursorPosition, 0, "left click still places the cursor")
     }
+    function test_middle_button_stays_with_guard_data() {
+      return [{ tag: "middle first", first: Qt.MiddleButton, second: Qt.LeftButton },
+              { tag: "left first", first: Qt.LeftButton, second: Qt.MiddleButton }]
+    }
+    // A second press must not hand the middle release to the text input,
+    // which pastes the primary selection on it.
+    function test_middle_button_stays_with_guard(data) {
+      roster.focusSearch()
+      tryCompare(roster, "searchFocused", true)
+      var field = searchField()
+      var guard = findChild(field, "processPasteGuard")
+      var x = field.width / 2, y = field.height / 2
+      mousePress(field, x, y, data.first)
+      mousePress(field, x, y, data.second)
+      // Releasing any button ends the grab, so check the grabber first.
+      verify(guard.pressed && (guard.pressedButtons & Qt.MiddleButton), "the guard gets the middle release")
+      mouseRelease(field, x, y, Qt.MiddleButton)
+      mouseRelease(field, x, y, data.first === Qt.MiddleButton ? data.second : data.first)
+      verify(!guard.pressed)
+      keyClick(Qt.Key_Q)
+      compare(field.text, "q", "the field still takes typing afterwards")
+    }
     function test_search_field_has_no_context_menu() {
       // Offscreen never opens the menu, so check that the field has none.
       roster.focusSearch()
