@@ -238,6 +238,8 @@ Column {
         anchors.fill: parent
         acceptedButtons: Qt.AllButtons
         preventStealing: true
+        // A MouseArea sets an arrow cursor of its own; keep the field's I-beam.
+        cursorShape: Qt.IBeamCursor
         function place(mouse) {
           Qt.inputMethod.commit()
           var at = parent.positionAt(mouse.x, mouse.y)

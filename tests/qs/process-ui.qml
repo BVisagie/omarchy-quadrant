@@ -359,6 +359,7 @@ ShellRoot {
       var field = searchField()
       var guard = findChild(field, "processPasteGuard")
       verify(guard !== null, "middle-click guard exists")
+      compare(guard.cursorShape, Qt.IBeamCursor, "the guard keeps the text cursor")
       mousePress(field, field.width / 2, field.height / 2, data.button)
       verify(guard.pressed, "the guard, not the text input, holds the grab")
       mouseRelease(field, field.width / 2, field.height / 2, data.button)
