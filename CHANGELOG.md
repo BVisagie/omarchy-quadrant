@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.2 — 2026-12-02
+
+### Fixed
+
+- The process search field no longer accepts paste, from shortcuts,
+  middle-click or a right-click menu. Qt read the whole clipboard before
+  trimming it to the field's 128 characters, so a large clipboard could cost
+  the shell memory.
+
 ## 1.2.1 — 2026-11-20
 
 ### Fixed

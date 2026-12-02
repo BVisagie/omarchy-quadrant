@@ -153,10 +153,10 @@ memory-history accounting boundaries.
 `qs-process-ui.sh` runs Qt Quick Test inside Quickshell (the standalone runner
 cannot load statically linked Quickshell plugins). It exercises the actual
 shell key handler and process list: printable input, staged Esc, Tab,
-pointer controls, identity retention, filtering before caps, virtualization,
-scroll retention across sample/reorder updates, keyboard handoff into
-filtered results, and cursor scrolling at a narrow width, with and without
-the load-patch pragma. It requires QtTest and shell imports;
+pointer controls, paste rejection, identity retention, filtering before caps,
+virtualization, scroll retention across sample/reorder updates, keyboard
+handoff into filtered results, and cursor scrolling at a narrow width, with
+and without the load-patch pragma. It requires QtTest and shell imports;
 the lifecycle test needs only Quickshell. Both use isolated temporary state.
 `qs-process-icons.sh` installs an icon into a private XDG directory after the
 initial miss and checks that the same delegate updates without restarting.

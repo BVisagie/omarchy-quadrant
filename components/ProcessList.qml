@@ -10,7 +10,7 @@ import "../lib/index.mjs" as Model
 // Desktop identities are indexed once per inventory change. The search field
 // exists only while the expanded list shows on the open panel's current tab:
 // Qt text inputs may query the clipboard whenever it changes, so none is kept
-// hidden. Paste still requires the user's normal shortcut.
+// hidden. The field also accepts no paste.
 Column {
   id: root
   // No disclosures here; keep the details scan independent of live delegates.
@@ -226,6 +226,41 @@ Column {
       maximumLength: 128
       foreground: root.foreground
       onTextEdited: root.query = text
+      // Qt reads the whole clipboard before maximumLength trims it, so this
+      // field takes no paste. Recheck these paths after a Qt upgrade.
+      Controls.ContextMenu.menu: null
+      Keys.onPressed: function (event) { if (event.matches(StandardKey.Paste)) event.accepted = true }
+      // The text input pastes the primary selection on any middle release it
+      // holds the grab for. This area takes every press and double-click, so
+      // the input never holds a grab; it places the cursor and selects here.
+      MouseArea {
+        objectName: "processPasteGuard"
+        anchors.fill: parent
+        acceptedButtons: Qt.AllButtons
+        preventStealing: true
+        // A MouseArea sets an arrow cursor of its own; keep the field's I-beam.
+        cursorShape: Qt.IBeamCursor
+        function place(mouse) {
+          Qt.inputMethod.commit()
+          var at = parent.positionAt(mouse.x, mouse.y)
+          if (mouse.modifiers & Qt.ShiftModifier) parent.moveCursorSelection(at)
+          else parent.cursorPosition = at
+        }
+        onPressed: function (mouse) {
+          if (mouse.button !== Qt.LeftButton) return
+          parent.forceActiveFocus(Qt.MouseFocusReason)
+          place(mouse)
+        }
+        onPositionChanged: function (mouse) {
+          if (pressedButtons & Qt.LeftButton)
+            parent.moveCursorSelection(parent.positionAt(mouse.x, mouse.y))
+        }
+        onDoubleClicked: function (mouse) {
+          if (mouse.button !== Qt.LeftButton) return
+          Qt.inputMethod.commit()
+          parent.selectWord()
+        }
+      }
       Keys.onEscapePressed: function (event) {
         if (root.query !== "") root.query = ""
         else root.leaveSearch()

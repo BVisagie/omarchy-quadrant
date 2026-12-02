@@ -1,6 +1,7 @@
 //@ pragma OmarchyLoadPatch
 import QtQuick
 import QtQuick.Window
+import QtQuick.Controls as Controls
 import Quickshell
 import QtTest
 import qs.Ui as Ui
@@ -46,6 +47,7 @@ ShellRoot {
       valueHeader: "CPU"
     }
   }
+  SignalSpy { id: doubleSpy; signalName: "doubleClicked" }
   TestCase {
     name: "ProcessExploration"
     when: testWindow.visible
@@ -327,6 +329,96 @@ ShellRoot {
       compare(searchField().text, "q")
       roster.expanded = false
       tryVerify(function () { return searchField() === null }, 1000, "Show less removes the field")
+    }
+    // Qt reads the whole clipboard before maximumLength trims it, so the
+    // field accepts no paste: shortcuts, middle-click and the context menu.
+    function test_search_field_rejects_paste_data() {
+      return [{ tag: "Ctrl+V", key: Qt.Key_V, mods: Qt.ControlModifier },
+              { tag: "Shift+Insert", key: Qt.Key_Insert, mods: Qt.ShiftModifier },
+              { tag: "Paste key", key: Qt.Key_Paste, mods: Qt.NoModifier }]
+    }
+    function test_search_field_rejects_paste(data) {
+      Quickshell.clipboardText = "pasted-" + "x".repeat(100000)
+      roster.focusSearch()
+      tryCompare(roster, "searchFocused", true)
+      keyClick(Qt.Key_Q)
+      keyClick(data.key, data.mods)
+      compare(searchField().text, "q")
+      compare(roster.query, "q")
+      verify(roster.searchFocused)
+    }
+    // The text input pastes on any middle release it holds the grab for, so
+    // the guard takes every press and does the field's pointer editing.
+    function test_guard_takes_every_press_data() {
+      return [{ tag: "left", button: Qt.LeftButton }, { tag: "middle", button: Qt.MiddleButton },
+              { tag: "right", button: Qt.RightButton }]
+    }
+    function test_guard_takes_every_press(data) {
+      roster.focusSearch()
+      tryCompare(roster, "searchFocused", true)
+      var field = searchField()
+      var guard = findChild(field, "processPasteGuard")
+      verify(guard !== null, "middle-click guard exists")
+      compare(guard.cursorShape, Qt.IBeamCursor, "the guard keeps the text cursor")
+      mousePress(field, field.width / 2, field.height / 2, data.button)
+      verify(guard.pressed, "the guard, not the text input, holds the grab")
+      mouseRelease(field, field.width / 2, field.height / 2, data.button)
+      compare(field.text, "")
+      verify(field.activeFocus)
+    }
+    function test_guard_places_cursor_and_selects() {
+      roster.focusSearch()
+      tryCompare(roster, "searchFocused", true)
+      var field = searchField()
+      var guard = findChild(field, "processPasteGuard")
+      var y = field.height / 2
+      function xAt(n) { for (var x = 0; x < field.width; x++) if (field.positionAt(x, y) === n) return x + 1; return -1 }
+      keyClick(Qt.Key_A); keyClick(Qt.Key_B); keyClick(Qt.Key_Space); keyClick(Qt.Key_C)
+      field.focus = false
+      mouseClick(field, 2, y, Qt.LeftButton)
+      verify(field.activeFocus, "a click focuses the field")
+      compare(field.cursorPosition, 0, "a click places the cursor")
+      mouseClick(field, field.width - 4, y, Qt.LeftButton, Qt.ShiftModifier)
+      compare(field.selectedText, "ab c", "shift-click extends the selection")
+      mousePress(field, 2, y, Qt.LeftButton)
+      mouseMove(field, xAt(2), y, -1, Qt.LeftButton)
+      mouseRelease(field, xAt(2), y, Qt.LeftButton)
+      compare(field.selectedText, "ab", "dragging selects")
+      doubleSpy.target = guard
+      doubleSpy.clear()
+      wait(500)
+      mouseDoubleClickSequence(field, xAt(3), y, Qt.LeftButton)
+      compare(doubleSpy.count, 1, "the guard keeps the double-click")
+      compare(field.selectedText, "c", "double-click selects a word")
+      compare(roster.query, "ab c")
+    }
+    function test_middle_button_stays_with_guard_data() {
+      return [{ tag: "middle first", first: Qt.MiddleButton, second: Qt.LeftButton },
+              { tag: "left first", first: Qt.LeftButton, second: Qt.MiddleButton }]
+    }
+    // A second press must not hand the middle release to the text input,
+    // which pastes the primary selection on it.
+    function test_middle_button_stays_with_guard(data) {
+      roster.focusSearch()
+      tryCompare(roster, "searchFocused", true)
+      var field = searchField()
+      var guard = findChild(field, "processPasteGuard")
+      var x = field.width / 2, y = field.height / 2
+      mousePress(field, x, y, data.first)
+      mousePress(field, x, y, data.second)
+      // Releasing any button ends the grab, so check the grabber first.
+      verify(guard.pressed, "the guard, not the text input, gets the middle release")
+      mouseRelease(field, x, y, Qt.MiddleButton)
+      mouseRelease(field, x, y, data.first === Qt.MiddleButton ? data.second : data.first)
+      verify(!guard.pressed)
+      keyClick(Qt.Key_Q)
+      compare(field.text, "q", "the field still takes typing afterwards")
+    }
+    function test_search_field_has_no_context_menu() {
+      // Offscreen never opens the menu, so check that the field has none.
+      roster.focusSearch()
+      tryCompare(roster, "searchFocused", true)
+      compare(searchField().Controls.ContextMenu.menu, null, "no menu offers Paste")
     }
     function test_tab_out_of_search_survives_panel_reset() {
       fakePanel.resetOnSwitch = true

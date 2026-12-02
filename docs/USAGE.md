@@ -91,11 +91,11 @@ These shortcuts apply while a metric tab is visible. In settings, use the
 controls and close the view with the gear or `Esc`. The shell also maps
 lowercase `h` / `l` to tab navigation and `j` / `k` to process-row navigation;
 use uppercase `H` for history. While search has focus, printable keys enter
-the query and normal editing/paste shortcuts apply. `Tab` still switches
-bar panels. Press `↓`, `Return`, or `Enter` to select the first matching
-group and navigate the filtered results without clearing the query; `/`
-returns to the editor. Press `Esc` twice in the editor to clear a query and
-return to navigation.
+the query and normal editing shortcuts apply; the field does not accept
+paste. `Tab` still switches bar panels. Press `↓`, `Return`, or `Enter` to
+select the first matching group and navigate the filtered results without
+clearing the query; `/` returns to the editor. Press `Esc` twice in the
+editor to clear a query and return to navigation.
 
 The last-used tab survives closing and reopening the panel within the
 running shell. The history-window choice also stays until changed; closing
