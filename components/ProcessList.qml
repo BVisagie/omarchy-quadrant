@@ -238,7 +238,6 @@ Column {
         anchors.fill: parent
         acceptedButtons: Qt.AllButtons
         preventStealing: true
-        property bool wordSelected: false
         function place(mouse) {
           Qt.inputMethod.commit()
           var at = parent.positionAt(mouse.x, mouse.y)
@@ -248,18 +247,16 @@ Column {
         onPressed: function (mouse) {
           if (mouse.button !== Qt.LeftButton) return
           parent.forceActiveFocus(Qt.MouseFocusReason)
-          wordSelected = false
           place(mouse)
         }
         onPositionChanged: function (mouse) {
-          if ((pressedButtons & Qt.LeftButton) && !wordSelected)
+          if (pressedButtons & Qt.LeftButton)
             parent.moveCursorSelection(parent.positionAt(mouse.x, mouse.y))
         }
         onDoubleClicked: function (mouse) {
           if (mouse.button !== Qt.LeftButton) return
           Qt.inputMethod.commit()
           parent.selectWord()
-          wordSelected = true
         }
       }
       Keys.onEscapePressed: function (event) {
