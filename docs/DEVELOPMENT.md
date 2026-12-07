@@ -10,10 +10,10 @@ it through `bar.shell.serviceFor()`. Widgets report which segments and
 tabs are visible. The store owns sampling, derived metrics, settings,
 and history, so multiple monitors share one stream and one set of pollers.
 
-If service lookup fails after ten attempts, a widget embeds its own
-store. That compatibility fallback can run a sampler per widget; the
-one-store guarantee depends on successful service resolution in the
-supported shell.
+Omarchy 4.6 builds plugin services before bar widgets, so the first lookup
+normally succeeds. Omarchy 4.5 can build the widgets first, so each widget
+retries the lookup. If lookup fails after ten attempts, the widget embeds
+its own store and can run a sampler per widget.
 
 `Panel.qml` owns navigation, settings, and IPC. Files under `tabs/` lay out
 each metric; reusable controls live in `components/`. Pure functions in
@@ -50,7 +50,11 @@ self-held FIFO provides timing. Setup and cleanup use external tools.
 | `process-icons.py` | Process view opens, desktop inventory changes, or R; one lazy Store-owned file index, with coalesced requests and no per-sample scans |
 
 `panelIntervalMs` controls poll timers, including GPU polls needed by a
-visible bar segment. `barIntervalMs` controls the stream and graph ticks.
+visible bar segment. `barIntervalMs` sets the normal stream cadence.
+The stream samples at most once every five seconds when all bar viewers
+are hidden or locked and no panel is active. This keeps coarse history
+points. A hidden bar drops its GPU segment's polling demand, and a lock
+also drops the panel's demand.
 Settings-view visibility does not clear the current metric tab's viewer
 flag, so its polls can continue while settings is open. `R` re-enumerates
 GPU and disk inventory; settings and history resolve physical identities
@@ -197,7 +201,8 @@ height or covers a curve, including unknown and differently sized values.
 At 320/440 px, font size 18 and spacing scales 1/1.5/2, axes, time labels, duration controls and readouts
 stay inside the graph. Both load-patch modes run.
 
-`qs-bar-ui.sh` runs 48 native cases in each load-patch mode. Two actual widgets
+`qs-bar-ui.sh` runs 57 native cases in each load-patch mode (56 on Omarchy 4.5,
+which has no warning colour, so the warning case skips). Two actual widgets
 resolve the same synthetic service and histories, with no embedded Store or
 extra collectors. Checks cover all values through 100%, estimated GPU prefixes,
 compact rate extremes, horizontal/vertical styles, glyph/letter/no labels,

@@ -5,6 +5,7 @@ import Quickshell
 import QtTest
 import qs.Commons as Commons
 import qs.Ui as Ui
+import "." as Plugin
 import "components" as Components
 import "tabs" as Tabs
 import "lib/index.mjs" as Model
@@ -86,6 +87,8 @@ ShellRoot {
   Component { id: heroComponent; Components.Hero { } }
   Component { id: memoryComponent; Tabs.MemoryTab { } }
   Component { id: storeComponent; Components.Store { } }
+  Component { id: hostComponent; Item { property var store: null } }
+  Component { id: panelComponent; Plugin.Panel { } }
   Component { id: choicesComponent; Components.DeviceChoices { onChanged: function (value) { this.value = value } } }
   Component { id: headerComponent; Components.PanelHeader { } }
   TestCase {
@@ -116,6 +119,36 @@ ShellRoot {
       editor.text = ""; editor.focus = false
       keys.forceActiveFocus()
       wait(20)
+    }
+    function test_shell_ipc_routes_to_one_panel_and_parses_boolean_strings() {
+      var store = createTemporaryObject(storeComponent, this, { settingsRaw: { segments: ["cpu"] } })
+      var host = createTemporaryObject(hostComponent, testWindow.contentItem, { store: store })
+      var first = createTemporaryObject(panelComponent, testWindow.contentItem, { hostWidget: host })
+      var second = createTemporaryObject(panelComponent, testWindow.contentItem, { hostWidget: host })
+      var target = "dev.bvisagie.quadrant"
+      var registry = Commons.IpcRegistry
+      var handlers = registry.handlers.filter(function (handler) { return handler.target === target })
+      compare(handlers.length, 2)
+      if (typeof registry.leads === "function")
+        compare(handlers.filter(function (handler) { return handler.enabled }).length, 1)
+
+      verify(registry.call(target, "toggle", []).ran)
+      verify(first.opened)
+      verify(!second.opened)
+      first.currentTab = "mem"
+      verify(registry.call(target, "showTab", ["cpu"]).ran)
+      compare(first.currentTab, "cpu")
+      verify(first.opened && !second.opened)
+
+      verify(store.segmentEnabled("cpu"))
+      verify(registry.call(target, "setBarSegment", ["cpu", "false"]).ran)
+      verify(!store.segmentEnabled("cpu"))
+      verify(registry.call(target, "setBarSegment", ["cpu", "true"]).ran)
+      verify(store.segmentEnabled("cpu"))
+      verify(registry.call(target, "setBarSegment", ["cpu", "bogus"]).ran)
+      verify(store.segmentEnabled("cpu"))
+      verify(registry.call(target, "setBarSegment", ["cpu", "FaLsE"]).ran)
+      verify(!store.segmentEnabled("cpu"))
     }
     function test_duration_buttons_share_window_without_toggling_selected_choice() {
       var hour = findChild(firstGraph, "graphHour")

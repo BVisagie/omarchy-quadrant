@@ -108,6 +108,7 @@ ShellRoot {
     }
     function records() {
       requests.reload()
+      requests.waitForJob()
       return String(requests.text()).split("\n").filter(function (line) { return line !== "" }).map(function (line) { return JSON.parse(line) })
     }
     function state(value) { stage.setText(JSON.stringify(value)); wait(30) }

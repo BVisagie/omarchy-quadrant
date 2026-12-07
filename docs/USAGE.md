@@ -29,10 +29,13 @@
   position (`diskFallbackWithoutGpu`), after Memory in the default order.
   An explicit Drives segment and a substitute produce one cell. A separate
   drives segment is off by default.
-- **Colour** (`barPalette`): for percentage segments, `theme` uses the
-  urgent colour at 90 % until the value drops below 80 %; `heat` ramps
-  from muted through accent to urgent; `vivid` uses a fixed metric hue
-  until the same hot threshold switches it to urgent. Network rates use
+- **Colour** (`barPalette`): `theme` uses the foreground and `vivid` uses
+  fixed metric hues. On Omarchy 4.6 and later, both use the theme's warning
+  colour at 75 % until the reading reaches 65 %. Urgent takes precedence
+  from 90 % until the reading reaches 80 %. CPU temperature uses the same
+  thresholds in °C. `heat` ramps from muted through accent to urgent,
+  with an extra warning stop when the theme supplies a distinct warning
+  colour. Network rates use
   the foreground in `theme`, the muted floor colour in `heat`, and a fixed
   network hue in `vivid`. With trends enabled, down and up use distinct theme
   colours matching their curves. Network rates never trigger hot colouring.
@@ -224,6 +227,8 @@ The shell must be running with Quadrant enabled. Tab names in IPC are
 `cpu`, `gpu`, `mem`, `disk`, `net`, and `hardware`; segment names are `cpu`, `gpu`,
 `memory`, `disk`, `network`, and `temp` (CPU temperature, switched on from
 Hardware). Unknown or unavailable tabs are ignored.
+The `setBarSegment` method accepts the strings `true` and `false` in any
+letter case and ignores other values.
 The `set` method takes its value as JSON text:
 
 ```sh

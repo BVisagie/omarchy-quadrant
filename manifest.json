@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "dev.bvisagie.quadrant",
   "name": "Quadrant",
-  "version": "1.2.2",
+  "version": "1.3.0",
   "author": "Bernard Visagie",
   "license": "MIT",
   "description": "Unified system monitor for the Quattro bar: CPU, GPU, memory, drives and network in one slot, with a tabbed panel that names your hardware, keeps an hour of history and shows the processes behind the numbers, plus sensor and battery diagnostics.",
@@ -185,7 +185,7 @@
         "key": "barPalette",
         "type": "enum",
         "label": "Bar palette",
-        "description": "theme paints values at 90% or more with the theme urgent color; heat ramps every value from muted through accent to urgent; vivid keeps fixed per-resource hues.",
+        "description": "theme uses the foreground and vivid uses fixed resource hues. Both use warning from 75% when available and urgent from 90%. heat ramps from muted through accent, an optional warning stop, and urgent.",
         "options": [
           "theme",
           "heat",

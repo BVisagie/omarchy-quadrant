@@ -19,6 +19,23 @@ test("heatColor ramps muted → accent → urgent and parses Qt colour forms", (
   assert.equal(Model.mixHex("#000000", "nope", 0.5), "#000000");
 });
 
+test("heatColor adds an evenly spaced warning stop when its RGB is distinct", () => {
+  const muted = "#404040", accent = "#00ff00", warning = "#ffaa00", urgent = "#ff0000";
+  assert.equal(Model.heatColor(10, muted, accent, urgent, 10, warning), muted);
+  assert.equal(Model.heatColor(40, muted, accent, urgent, 10, warning), accent);
+  assert.equal(Model.heatColor(55, muted, accent, urgent, 10, "#FFFFAA00"), "#80d500");
+  assert.equal(Model.heatColor(70, muted, accent, urgent, 10, warning), warning);
+  assert.equal(Model.heatColor(100, muted, accent, urgent, 10, warning), urgent);
+});
+
+test("heatColor retains the two-segment ramp when warning is unavailable or redundant", () => {
+  const muted = "#404040", accent = "#00ff00", urgent = "#ff0000";
+  for (const warning of [undefined, "", "#00ff00", "#ff0000", "#ff00FF00", "#FF0000", "#zzff0000"]) {
+    assert.equal(Model.heatColor(55, muted, accent, urgent, 10, warning), accent);
+    assert.equal(Model.heatColor(77.5, muted, accent, urgent, 10, warning), "#808000");
+  }
+});
+
 test("band applies hysteresis around the threshold", () => {
   assert.equal(Model.band(false, 89.9, 90, 80), false);
   assert.equal(Model.band(false, 90, 90, 80), true);

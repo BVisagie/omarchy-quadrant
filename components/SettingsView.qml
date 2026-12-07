@@ -15,6 +15,9 @@ Column {
   readonly property string gpuSelection: cfg.gpuDeviceId || cfg.gpuDevice
   readonly property string igpuSelection: cfg.integratedGpuDeviceId || cfg.integratedGpuDevice
   readonly property string diskSelection: cfg.diskDeviceId || cfg.diskDevice
+  // Themes on Omarchy 4.6+ define a warning colour; the theme palette then
+  // steps through it at 75 % before urgent at 90 %.
+  readonly property bool hasWarning: Commons.Color.warning !== undefined && !!Model.parseHex(String(Commons.Color.warning))
   readonly property color dim: Model.dimColor(String(Commons.Color.foreground), String(Commons.Color.background))
   readonly property real labelColumn: Math.round(width * 0.40)
   readonly property real controlColumn: Math.max(0, width - labelColumn - Commons.Style.space(10))
@@ -293,7 +296,7 @@ Column {
       Pick {
         value: root.cfg.barPalette
         options: [
-          { value: "theme", label: "theme · urgent above 90 %" },
+          { value: "theme", label: root.hasWarning ? "theme · warn 75 · urgent 90" : "theme · urgent above 90 %" },
           { value: "heat", label: "heat · ramps to urgent" },
           { value: "vivid", label: "vivid · one hue per metric" }
         ]

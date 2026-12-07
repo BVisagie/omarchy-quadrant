@@ -20,6 +20,11 @@ ShellRoot {
   Plugin.BarWidget { id: second; objectName: "second"; x: 16; y: 400; width: implicitWidth; height: implicitHeight; bar: host; settings: shared.settingsRaw }
   Component { id: settingsComponent; Components.SettingsView { } }
   Component { id: realStoreComponent; Components.Store { } }
+  Component { id: hostComponent; BarHost { } }
+  Component { id: legacyHostComponent; BarHostLegacy { } }
+  Component { id: hiddenOnlyHostComponent; BarHostLegacy { property bool barHidden: false } }
+  Component { id: widgetComponent; Plugin.BarWidget { } }
+  Component { id: spyComponent; SignalSpy { } }
   TestCase {
     name: "BarTrendsAndOrder"
     when: win.visible
@@ -31,6 +36,7 @@ ShellRoot {
     function init() {
       Commons.Style.applyShellValues(initialStyle)
       host.vertical = false; host.barSize = 26
+      host.transparent = false; host.barHidden = false; host.sessionLocked = false
       shared.gpuTopologyReady = true; shared.gpuListFailed = false
       shared.discreteGpuAvailable = true; shared.diskAvailable = true
       shared.gpu = { vendor: "intel" }; shared.streamLive = true
@@ -51,6 +57,139 @@ ShellRoot {
         console.error("QBARUI fit " + JSON.stringify({ text: item.text, natural: [item.implicitWidth, item.implicitHeight], slot: [item.width, item.height], font: item.font.pixelSize }))
       verify(item.implicitWidth <= item.width + 0.5, "full value fits: " + item.text)
       verify(item.implicitHeight <= item.height + 0.5, "value fits vertically: " + item.text)
+    }
+    function test_clear_bar_uses_contrasting_backdrop_for_muted_label() {
+      var testHost = createTemporaryObject(hostComponent, win, { service: shared, barForeground: "#a9b1d6", background: "#ffffff" })
+      var widget = createTemporaryObject(widgetComponent, win.contentItem, { bar: testHost })
+      compare(widget.mutedLabelColor, Qt.color(Model.dimColor("#a9b1d6", "#ffffff", 0.38)))
+      testHost.transparent = true
+      compare(widget.mutedLabelColor, Qt.color(Model.dimColor("#a9b1d6", "#000000", 0.38)))
+      testHost.barForeground = "#202020"
+      compare(widget.mutedLabelColor, Qt.color(Model.dimColor("#202020", "#ffffff", 0.38)))
+    }
+    function test_warm_warning_hysteresis() {
+      if (Commons.Color.warning === undefined) skip("Omarchy does not expose a warning colour")
+      var cpu = cell(first, "cpu")
+      for (var mode of ["theme", "vivid"]) {
+        shared.persistSettings({ barPalette: mode })
+        var usual = mode === "theme" ? first.barFg : Qt.color(Model.VIVID.cpu)
+        shared.cpuPct = { nonIdle: 74 }
+        compare(cpu.valueColor, usual)
+        shared.cpuPct = { nonIdle: 75 }
+        compare(cpu.valueColor, Commons.Color.warning)
+        shared.cpuPct = { nonIdle: 90 }
+        compare(cpu.valueColor, first.barUrgent)
+        shared.cpuPct = { nonIdle: 80 }
+        compare(cpu.valueColor, Commons.Color.warning)
+        shared.cpuPct = { nonIdle: 66 }
+        compare(cpu.valueColor, Commons.Color.warning)
+        shared.cpuPct = { nonIdle: 65 }
+        compare(cpu.valueColor, usual)
+      }
+    }
+    function test_hidden_bar_and_locked_panel_reduce_real_store_demand() {
+      var store = createTemporaryObject(realStoreComponent, this)
+      var testHost = createTemporaryObject(hostComponent, win, { service: store })
+      var widget = createTemporaryObject(widgetComponent, win.contentItem, {
+        bar: testHost, settings: { segments: ["gpu"], barIntervalMs: 1000, panelIntervalMs: 500 }
+      })
+      compare(widget.store, store)
+      compare(store.streamIntervalMs, 1000)
+      testHost.barHidden = true
+      verify(store.idle)
+      compare(store.streamIntervalMs, 5000)
+      testHost.barHidden = false
+      verify(!store.idle)
+      compare(store.streamIntervalMs, 1000)
+
+      store.setViewer("second-monitor", { idle: false })
+      testHost.barHidden = true
+      verify(!store.idle)
+      store.clearViewer("second-monitor")
+      verify(store.idle)
+      widget.open()
+      var panel = findChild(widget, "stubPanel")
+      panel.expandedProcesses = true
+      verify(!store.idle)
+      compare(store.openPanels, 1)
+      compare(store.expandedProcessViewers, 1)
+      verify(store.procSampleWanted)
+      testHost.sessionLocked = true
+      verify(widget.opened)
+      verify(store.idle)
+      compare(store.openPanels, 0)
+      compare(store.cpuTabViewers, 0)
+      compare(store.expandedProcessViewers, 0)
+      verify(!store.procSampleWanted)
+      var lastPoll = store.procLastStartedMs
+      wait(650)
+      compare(store.procLastStartedMs, lastPoll)
+      testHost.sessionLocked = false
+      verify(!store.idle)
+      compare(store.openPanels, 1)
+      verify(store.procSampleWanted && store.procExpandedWanted)
+    }
+    function test_hidden_bar_drops_gpu_segment_demand() {
+      verify(first.viewerState.gpuSegment)
+      host.barHidden = true
+      verify(!first.viewerState.gpuSegment)
+      compare(shared.viewers[first.viewerId].gpuSegment, false)
+      host.barHidden = false
+      verify(first.viewerState.gpuSegment)
+    }
+    function test_store_recomputes_idle_once_and_preserves_intentional_exit() {
+      var store = createTemporaryObject(realStoreComponent, this, { settingsRaw: { barIntervalMs: 1000 } })
+      tryVerify(function () { return store.streamLive && store.streamProcessId > 0 })
+      var startSpy = createTemporaryObject(spyComponent, this, { target: store, signalName: "streamStartedAtMsChanged" })
+      var idleSpy = createTemporaryObject(spyComponent, this, { target: store, signalName: "idleChanged" })
+      var errorSpy = createTemporaryObject(spyComponent, this, { target: store, signalName: "streamErrorChanged" })
+      var intervalSpy = createTemporaryObject(spyComponent, this, { target: store, signalName: "streamIntervalMsChanged" })
+
+      store.setViewer("test", { idle: false, open: false })
+      store.setViewer("test", { idle: true, open: true })
+      compare(idleSpy.count, 0)
+      compare(intervalSpy.count, 0)
+      wait(350)
+      compare(startSpy.count, 0)
+      store.setViewer("test", { idle: true, open: false })
+      compare(idleSpy.count, 1)
+      compare(intervalSpy.count, 1)
+      tryCompare(startSpy, "count", 1)
+      store.applySettings({ barIntervalMs: 1500 })
+      compare(store.barIntervalMs, 1500)
+      compare(store.streamIntervalMs, 5000)
+      compare(intervalSpy.count, 1)
+      wait(350)
+      compare(startSpy.count, 1)
+
+      store.restartStream()
+      store.restartStream()
+      tryCompare(startSpy, "count", 2)
+      compare(errorSpy.count, 0)
+      compare(store.streamError, "")
+      store.setViewer("test", { idle: true, open: true })
+      compare(idleSpy.count, 2)
+      compare(intervalSpy.count, 2)
+      compare(store.streamIntervalMs, 1500)
+      tryCompare(startSpy, "count", 3)
+      compare(errorSpy.count, 0)
+    }
+    function test_legacy_bar_with_no_visibility_signals_stays_active() {
+      var store = createTemporaryObject(realStoreComponent, this)
+      var testHost = createTemporaryObject(legacyHostComponent, win, { service: store })
+      var widget = createTemporaryObject(widgetComponent, win.contentItem, { bar: testHost })
+      compare(widget.store, store)
+      verify(!widget.barIdle && !store.idle)
+      compare(store.streamIntervalMs, store.barIntervalMs)
+    }
+    function test_bar_without_lock_signal_tracks_hidden_state() {
+      var testHost = createTemporaryObject(hiddenOnlyHostComponent, win, { service: shared })
+      var widget = createTemporaryObject(widgetComponent, win.contentItem, { bar: testHost })
+      verify(!widget.barIdle && !widget.locked)
+      testHost.barHidden = true
+      verify(widget.barIdle && !widget.locked)
+      widget.open()
+      verify(widget.viewerState.open && widget.viewerState.cpuTab)
     }
     function test_service_shared_by_monitors_and_no_embedded_fallback() {
       compare(first.store, shared); compare(second.store, shared)

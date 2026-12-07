@@ -3,6 +3,7 @@ import QtQuick
 // The bar's platform-dependent layer-shell panel contract. Bar tests use
 // this stand-in to exercise routing without opening a desktop window.
 Item {
+  objectName: "stubPanel"
   property var bar: null
   property var settings: ({})
   property var anchorItem: null

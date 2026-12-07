@@ -3,6 +3,14 @@ const assert = require("node:assert/strict");
 
 const Model = require("../../lib/index.mjs");
 
+test("backdropFor contrasts with light and dark bar foregrounds", () => {
+  assert.equal(Model.backdropFor("#a9b1d6"), "#000000");
+  assert.equal(Model.backdropFor("#202020"), "#ffffff");
+  assert.equal(Model.backdropFor("#ff202020"), "#ffffff");
+  assert.equal(Model.backdropFor("#zz202020"), "#000000");
+  assert.equal(Model.backdropFor("nope"), "#000000");
+});
+
 test("hue rotation round-trips and keeps lightness", () => {
   assert.equal(Model.hslToHex(0, 1, 0.5), "#ff0000");
   assert.equal(Model.rotateHue("#ff0000", 120), "#00ff00");

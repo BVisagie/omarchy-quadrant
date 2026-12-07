@@ -12,8 +12,10 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/tree" "$work/runtime" "$work/state"
 chmod 700 "$work/runtime"
 cp -r components tabs lib scripts "$work/tree/"
+cp Panel.qml "$work/tree/"
 ln -s "$shell_dir/Commons" "$work/tree/Commons"
-ln -s "$shell_dir/Ui" "$work/tree/Ui"
+cp -r "$shell_dir/Ui" "$work/tree/Ui"
+cp -f tests/qs/keyboard-panel.qml "$work/tree/Ui/KeyboardPanel.qml"
 for suite in panel cards; do
   cp "tests/qs/$suite-ui.qml" "$work/tree/shell.qml"
   for mode in patched unpatched; do
@@ -28,7 +30,7 @@ for suite in panel cards; do
 import json, pathlib, sys
 lines = pathlib.Path(sys.argv[1]).read_text().splitlines()
 results = [json.loads(line.split("QPANELUI ", 1)[1]) for line in lines if "QPANELUI {" in line]
-assert len(results) == 1 and results[0]["passed"] >= (58 if sys.argv[2] == "panel" else 20) and results[0]["failed"] == 0, results
+assert len(results) == 1 and results[0]["passed"] >= (59 if sys.argv[2] == "panel" else 20) and results[0]["failed"] == 0, results
 assert not any(word in line for line in lines for word in ("TypeError", "ReferenceError", "Binding loop", "Failed to load", "Unable to assign"))
 print("qs-panel-ui: ok")
 PYTEST
