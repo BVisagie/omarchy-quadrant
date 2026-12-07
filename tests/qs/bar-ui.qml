@@ -22,7 +22,7 @@ ShellRoot {
   Component { id: realStoreComponent; Components.Store { } }
   Component { id: hostComponent; BarHost { } }
   Component { id: legacyHostComponent; BarHostLegacy { } }
-  Component { id: omarchy45HostComponent; BarHostLegacy { property bool barHidden: false } }
+  Component { id: hiddenOnlyHostComponent; BarHostLegacy { property bool barHidden: false } }
   Component { id: widgetComponent; Plugin.BarWidget { } }
   Component { id: spyComponent; SignalSpy { } }
   TestCase {
@@ -182,8 +182,8 @@ ShellRoot {
       verify(!widget.barIdle && !store.idle)
       compare(store.streamIntervalMs, store.barIntervalMs)
     }
-    function test_omarchy_45_bar_without_lock_signal_tracks_hidden_state() {
-      var testHost = createTemporaryObject(omarchy45HostComponent, win, { service: shared })
+    function test_bar_without_lock_signal_tracks_hidden_state() {
+      var testHost = createTemporaryObject(hiddenOnlyHostComponent, win, { service: shared })
       var widget = createTemporaryObject(widgetComponent, win.contentItem, { bar: testHost })
       verify(!widget.barIdle && !widget.locked)
       testHost.barHidden = true

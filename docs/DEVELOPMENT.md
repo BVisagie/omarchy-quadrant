@@ -201,7 +201,8 @@ height or covers a curve, including unknown and differently sized values.
 At 320/440 px, font size 18 and spacing scales 1/1.5/2, axes, time labels, duration controls and readouts
 stay inside the graph. Both load-patch modes run.
 
-`qs-bar-ui.sh` runs 48 native cases in each load-patch mode. Two actual widgets
+`qs-bar-ui.sh` runs 57 native cases in each load-patch mode (56 on Omarchy 4.5,
+which has no warning colour, so the warning case skips). Two actual widgets
 resolve the same synthetic service and histories, with no embedded Store or
 extra collectors. Checks cover all values through 100%, estimated GPU prefixes,
 compact rate extremes, horizontal/vertical styles, glyph/letter/no labels,

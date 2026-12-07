@@ -15,7 +15,7 @@ cp -r components tabs lib scripts "$work/tree/"
 cp Panel.qml "$work/tree/"
 ln -s "$shell_dir/Commons" "$work/tree/Commons"
 cp -r "$shell_dir/Ui" "$work/tree/Ui"
-cp tests/qs/keyboard-panel.qml "$work/tree/Ui/KeyboardPanel.qml"
+cp -f tests/qs/keyboard-panel.qml "$work/tree/Ui/KeyboardPanel.qml"
 for suite in panel cards; do
   cp "tests/qs/$suite-ui.qml" "$work/tree/shell.qml"
   for mode in patched unpatched; do
