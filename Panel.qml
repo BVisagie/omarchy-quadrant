@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import Quickshell.Io
 import qs.Commons as Commons
 import qs.Ui
 import "lib/index.mjs" as Model
@@ -15,7 +14,7 @@ import "components" as Components
 Panel {
   id: root
   moduleName: "dev.bvisagie.quadrant"
-  manageIpc: false   // this panel owns the plugin's single IpcHandler
+  manageIpc: false   // this panel registers its own IPC methods
 
   property var anchorItem: null
   property var hostWidget: null
@@ -139,7 +138,7 @@ Panel {
       bodyFlick.contentY = Math.min(Math.max(0, bodyFlick.contentHeight - bodyFlick.height), y + item.rowHeight - bodyFlick.height)
   }
 
-  IpcHandler {
+  Commons.ShellIpc {
     target: "dev.bvisagie.quadrant"
 
     function showTab(tab: string): void { root.showTab(tab) }
@@ -150,8 +149,11 @@ Panel {
     function toggle(): void { root.toggle() }
     function settings(): void { root.settingsOpen = true; root.open() }
     // Scriptable settings: `setBarSegment cpu false`, `set processCount 8`.
-    function setBarSegment(name: string, enabled: bool): void {
-      if (root.store) root.store.setBarSegment(name, enabled)
+    function setBarSegment(name: string, enabled: string): void {
+      // The shell socket passes every argument as a string.
+      var value = enabled.toLowerCase()
+      if (root.store && (value === "true" || value === "false"))
+        root.store.setBarSegment(name, value === "true")
     }
     function set(key: string, valueJson: string): void {
       if (!root.store) return

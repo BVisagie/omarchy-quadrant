@@ -35,8 +35,8 @@ The images use the real QML interface with synthetic readings. See the
 
 ## Requirements
 
-Supports **Omarchy 4.0.3 and later**, with Quattro's plugin service and
-settings APIs. Requires `bash` ≥ 5, `jq`, `python3`, `ss` and `ip`
+Supports **Omarchy 4.5 and later**, including wallpaper-aware readout
+colours on Omarchy 4.6's clear bar. Requires `bash` ≥ 5, `jq`, `python3`, `ss` and `ip`
 (iproute2), coreutils (`df`, `base64`, `timeout`, and filesystem utilities), and
 `awk` (mawk or gawk). The sampler needs a writable `$XDG_RUNTIME_DIR`,
 as provided by a normal desktop session.

@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.3.0 — 2026-12-07
+
+### Added
+
+- On Omarchy 4.6 and later, the bar's theme and vivid palettes use the
+  theme's amber warning colour for warm readings. The heat palette adds a
+  warning stop when that colour differs from accent and urgent.
+
+### Changed
+
+- Quadrant now requires Omarchy 4.5 or later.
+- When every bar is hidden or locked and no panel is active, system sampling
+  slows to a five-second interval or longer and keeps recording history.
+  Hidden bars drop GPU segment polling demand. Locking also pauses panel
+  polling.
+- Panel IPC uses Omarchy's `ShellIpc`. The `setBarSegment` method accepts
+  the strings `true` and `false` in any letter case.
+
+### Fixed
+
+- Muted labels, quiet values and grey trends retain contrast on Omarchy
+  4.6's clear bar by following the foreground sampled against the wallpaper.
+- On Omarchy 4.6 and later, multiple monitors no longer produce duplicate
+  Quadrant IPC handler warnings.
+
 ## 1.2.2 — 2026-12-02
 
 ### Fixed

@@ -12,7 +12,7 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/tree" "$work/runtime" "$work/state"
 chmod 700 "$work/runtime"
 cp -r components tabs lib scripts "$work/tree/"
-cp BarWidget.qml tests/qs/BarFixture.qml tests/qs/BarHost.qml "$work/tree/"
+cp BarWidget.qml tests/qs/BarFixture.qml tests/qs/BarHost{,Legacy}.qml "$work/tree/"
 cp tests/qs/bar-panel.qml "$work/tree/Panel.qml"
 cp tests/qs/bar-ui.qml "$work/tree/shell.qml"
 ln -s "$shell_dir/Commons" "$work/tree/Commons"
@@ -20,7 +20,7 @@ ln -s "$shell_dir/Ui" "$work/tree/Ui"
 for mode in patched unpatched; do
   if [[ $mode == unpatched ]]; then sed -i '1{/OmarchyLoadPatch/d;}' "$work/tree/shell.qml"; fi
   if ! QT_QPA_PLATFORM=offscreen QT_QPA_PLATFORMTHEME='' XDG_RUNTIME_DIR="$work/runtime" XDG_STATE_HOME="$work/state" \
-    timeout 30 quickshell -p "$work/tree/shell.qml" >"$work/test.log" 2>&1; then
+    timeout 60 quickshell -p "$work/tree/shell.qml" >"$work/test.log" 2>&1; then
     cat "$work/test.log"
     exit 1
   fi

@@ -11,7 +11,7 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/tree" "$work/runtime" "$work/state"
 chmod 700 "$work/runtime"
 cp -r components lib scripts "$work/tree/"
-cp BarWidget.qml tests/qs/BarFixture.qml tests/qs/BarHost.qml "$work/tree/"
+cp BarWidget.qml tests/qs/BarFixture.qml tests/qs/BarHost{,Legacy}.qml "$work/tree/"
 if [[ -n ${QUADRANT_RENDER_BAR_REF:-} ]]; then
   git show "${QUADRANT_RENDER_BAR_REF}:BarWidget.qml" >"$work/tree/BarWidget.qml"
 fi

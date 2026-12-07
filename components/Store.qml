@@ -8,7 +8,7 @@ import "." as Components
 // service (Service.qml) and every bar widget copy — one per monitor —
 // binds to it, so the sampler, the GPU pollers, the 60 s and 1 h history
 // and the persisted history file exist exactly once. A widget that cannot
-// reach the service (pre-4.0.3 shell) embeds its own copy instead.
+// reach the service after its startup retries embeds its own copy.
 //
 // The store never touches the bar: widgets push their settings and tell
 // it which tabs and segments are being looked at (setViewer), and it
@@ -63,6 +63,7 @@ Item {
   readonly property string barStyle: cfg.barStyle
   readonly property int barGraphWidth: cfg.barGraphWidth
   readonly property int barIntervalMs: cfg.barIntervalMs
+  readonly property int streamIntervalMs: idle ? Math.max(barIntervalMs, 5000) : barIntervalMs
   readonly property int panelIntervalMs: cfg.panelIntervalMs
   // Enough for a minute at the fastest supported cadence (250 ms), even
   // after switching to slower collection. Timestamps trim the actual span.
@@ -185,6 +186,7 @@ Item {
   property int hardwareTabViewers: 0
   property int openPanels: 0
   property int expandedProcessViewers: 0
+  property bool idle: false
 
   function setViewer(id, state) {
     var next = {}
@@ -200,9 +202,12 @@ Item {
 
   function recomputeViewers() {
     var seg = 0, gpuTab = 0, cpuTab = 0, memTab = 0, diskTab = 0, netTab = 0, hardwareTab = 0, open = 0, expanded = 0
+    var total = 0, active = 0
     for (var k in viewers) {
       var v = viewers[k]
       if (!v) continue
+      total++
+      if (!v.idle) active++
       if (v.gpuSegment) seg++
       if (v.gpuTab) gpuTab++
       if (v.open && v.cpuTab) cpuTab++
@@ -220,8 +225,9 @@ Item {
     diskTabViewers = diskTab
     netTabViewers = netTab
     hardwareTabViewers = hardwareTab
-    openPanels = open
     expandedProcessViewers = expanded
+    openPanels = open
+    idle = total > 0 && active === 0 && open === 0
   }
 
   // Private, leased control is the common demand decision for all AMD readers.
@@ -747,20 +753,20 @@ Item {
   function restartStream() {
     // Initial settings/topology bindings can fire before the process starts.
     // Only a live process will emit the exit that consumes this flag.
-    streamProc.intentionalStop = streamProc.running
+    if (streamProc.running) streamProc.intentionalStop = true
     streamProc.running = false
     streamLive = false
     streamRelaunchTimer.restart()
   }
 
-  onBarIntervalMsChanged: restartStream()
+  onStreamIntervalMsChanged: restartStream()
 
 
   Process {
     id: streamProc
     property bool intentionalStop: false
     command: {
-      return [store.streamScript, String(store.barIntervalMs), "--control", store.gpuControlPath]
+      return [store.streamScript, String(store.streamIntervalMs), "--control", store.gpuControlPath]
     }
     running: true
     stdout: SplitParser {
@@ -795,7 +801,7 @@ Item {
   // EXIT trap removes the FIFO directory, SIGKILL only if it is stuck.
   Timer {
     id: streamWatchdog
-    interval: Math.max(2000, store.barIntervalMs * 3)
+    interval: Math.max(2000, store.streamIntervalMs * 3)
     repeat: true
     running: true
     onTriggered: {

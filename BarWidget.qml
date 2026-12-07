@@ -16,8 +16,7 @@ BarWidget {
 
   // ---- store resolution ------------------------------------------------
   // bar.shell.serviceFor() is not a notifying binding, so it is retried a
-  // few times after the bar arrives; a shell without services (pre-4.0.3)
-  // gets an embedded copy instead.
+  // few times after the bar arrives. Embed a store if the service never appears.
   property var store: null
   property int storeTries: 0
 
@@ -85,16 +84,19 @@ BarWidget {
   }
 
   readonly property string viewerId: String(root)
+  readonly property bool locked: !!(root.bar && root.bar.sessionLocked)
+  readonly property bool barIdle: !!(root.bar && (root.bar.barHidden || root.bar.sessionLocked))
   readonly property var viewerState: ({
-    gpuSegment: segmentEnabled("gpu") && discreteGpuAvailable,
+    idle: barIdle,
+    gpuSegment: segmentEnabled("gpu") && discreteGpuAvailable && !barIdle,
     gpuTab: panelOpenOn("gpu"),
     cpuTab: panelOpenOn("cpu"),
     memTab: panelOpenOn("mem"),
     diskTab: panelOpenOn("disk"),
     netTab: panelOpenOn("net"),
     hardwareTab: panelOpenOn("hardware"),
-    expandedProcesses: panelLoader.item ? panelLoader.item.expandedProcesses === true : false,
-    open: opened
+    expandedProcesses: !locked && !!panelLoader.item && panelLoader.item.expandedProcesses === true,
+    open: opened && !locked
   })
   onViewerStateChanged: pushViewer()
   function pushViewer() {
@@ -102,7 +104,7 @@ BarWidget {
   }
   function panelOpenOn(tab) {
     var p = panelLoader.item
-    return p ? (p.opened === true && !p.settingsOpen && p.currentTab === tab) : false
+    return !locked && !!p && p.opened === true && !p.settingsOpen && p.currentTab === tab
   }
 
   // ---- store reads used by the slot ------------------------------------
@@ -135,33 +137,60 @@ BarWidget {
   readonly property int glyphFontSize: Commons.Style.font.body
 
   // ---- colours ---------------------------------------------------------
+  readonly property bool barClear: !!(root.bar && root.bar.transparent)
   readonly property color barFg: root.bar ? (root.bar.barForeground || root.bar.foreground) : Commons.Color.foreground
-  readonly property color barBg: root.bar ? root.bar.background : Commons.Color.background
+  readonly property color barBg: barClear ? Model.backdropFor(String(barFg)) : (root.bar ? root.bar.background : Commons.Color.background)
   readonly property color barUrgent: root.bar ? root.bar.urgent : Commons.Color.urgent
+  readonly property string barWarning: (Commons.Color.warning !== undefined && Model.parseHex(String(Commons.Color.warning))) ? String(Commons.Color.warning) : ""
   readonly property color mutedLabelColor: Model.dimColor(String(barFg), String(barBg), 0.38)
   readonly property color quietValueColor: Model.dimColor(String(barFg), String(barBg), 0.12)
 
-  // Hot state with hysteresis: a value enters the hot band at 90 % and only
-  // leaves it below 80 %, so a reading hovering on the line cannot flicker.
+  // Threshold states with hysteresis: warm enters at 75 % and leaves at
+  // 65 %, hot enters at 90 % and leaves at 80 %, so a reading hovering on
+  // a line cannot flicker. Hot wins over warm.
   property bool cpuHot: false
   property bool memHot: false
   property bool gpuHot: false
   property bool diskHot: false
   property bool tempHot: false
-  onCpuPctChanged: cpuHot = Model.band(cpuHot, cpuPct ? cpuPct.nonIdle : null, 90, 80)
-  onMemCompChanged: memHot = Model.band(memHot, memComp ? memComp.usedPct : null, 90, 80)
-  onGpuDisplayChanged: gpuHot = Model.band(gpuHot, gpuDisplay ? gpuDisplay.pct : null, 90, 80)
-  onDiskRatesChanged: diskHot = Model.band(diskHot, diskRates ? diskRates.utilPct : null, 90, 80)
-  onTempCChanged: tempHot = Model.band(tempHot, tempC, 90, 80)   // °C, same band as the percentages
+  property bool cpuWarm: false
+  property bool memWarm: false
+  property bool gpuWarm: false
+  property bool diskWarm: false
+  property bool tempWarm: false
+  onCpuPctChanged: {
+    var value = percentFor("cpu")
+    cpuHot = Model.band(cpuHot, value, 90, 80)
+    cpuWarm = Model.band(cpuWarm, value, 75, 65)
+  }
+  onMemCompChanged: {
+    var value = percentFor("mem")
+    memHot = Model.band(memHot, value, 90, 80)
+    memWarm = Model.band(memWarm, value, 75, 65)
+  }
+  onGpuDisplayChanged: {
+    var value = percentFor("gpu")
+    gpuHot = Model.band(gpuHot, value, 90, 80)
+    gpuWarm = Model.band(gpuWarm, value, 75, 65)
+  }
+  onDiskRatesChanged: {
+    var value = percentFor("disk")
+    diskHot = Model.band(diskHot, value, 90, 80)
+    diskWarm = Model.band(diskWarm, value, 75, 65)
+  }
+  onTempCChanged: {
+    tempHot = Model.band(tempHot, tempC, 90, 80)
+    tempWarm = Model.band(tempWarm, tempC, 75, 65)
+  }
 
   // Value colour per palette mode:
-  //   theme  foreground, urgent while hot
-  //   heat   continuous muted → accent → urgent ramp
-  //   vivid  fixed per-resource hue, urgent while hot
+  //   theme/vivid  foreground or resource hue, with warm and hot thresholds
+  //   heat         continuous muted → accent → optional warning → urgent ramp
   function valueColorFor(metric, pct, hot) {
     if (barPaletteMode === "heat")
-      return Model.heatColor(pct === null ? 0 : pct, String(quietValueColor), String(Commons.Color.accent), String(barUrgent), 8)
+      return Model.heatColor(pct === null ? 0 : pct, String(quietValueColor), String(Commons.Color.accent), String(barUrgent), 8, barWarning)
     if (hot) return barUrgent
+    if (barWarning !== "" && warmFor(metric)) return barWarning
     if (barPaletteMode === "vivid") return Model.VIVID[metric] || barFg
     return barFg
   }
@@ -292,6 +321,7 @@ BarWidget {
     return metric === "disk" && diskRates ? diskRates.utilPct : null
   }
   function hotFor(metric) { return metric === "cpu" ? cpuHot : metric === "gpu" ? gpuHot : metric === "mem" ? memHot : metric === "disk" ? diskHot : metric === "temp" ? tempHot : false }
+  function warmFor(metric) { return metric === "cpu" ? cpuWarm : metric === "gpu" ? gpuWarm : metric === "mem" ? memWarm : metric === "disk" ? diskWarm : metric === "temp" ? tempWarm : false }
   function historyFor(metric) {
     if (!store) return []
     if (metric === "cpu") return store.cpuHistory
