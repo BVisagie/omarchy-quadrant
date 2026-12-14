@@ -44,7 +44,16 @@ jobs:
         run: |
           ruff check --no-cache scripts/gpu-drm scripts/qproc.py scripts/helper-envelope.py scripts/panel-action.py scripts/hardware-info.py scripts/amd-runtime-power.py scripts/process-icons.py tests/py tests/bench-bar.py tests/qs/*.py
           python3 -m py_compile scripts/gpu-drm scripts/qproc.py scripts/helper-envelope.py scripts/panel-action.py scripts/hardware-info.py scripts/amd-runtime-power.py scripts/process-icons.py tests/bench-bar.py tests/qs/*.py
+      - name: Install locale sources and helper tools
+        # test_locale.py compiles de_DE/tr_TR from these sources with
+        # localedef; iproute2 backs process-net and system-info's ip probe.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y locales iproute2
       - name: Python helper tests
+        env:
+          # Fail instead of skipping when the hostile locales cannot be built.
+          QUADRANT_REQUIRE_LOCALE_TESTS: "1"
         run: python3 -m unittest discover -s tests/py -t . -v
 
   scripts:

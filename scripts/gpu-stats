@@ -30,6 +30,11 @@
 
 # shellcheck disable=SC2016  # jq programs are single-quoted on purpose
 set -euo pipefail
+# Machine-readable output only: pin the locale so $EPOCHREALTIME uses '.'
+# (not a comma, as in pt_BR/de_DE) and [A-Za-z] / ${x,,} stay ASCII
+# (tr_TR folds I to dotless ı), while keeping UTF-8 text intact.
+# LC_ALL, not LC_NUMERIC, because an inherited LC_ALL overrides LC_*.
+export LC_ALL=C.UTF-8
 
 fail() {
   local msg=$1 bin=""

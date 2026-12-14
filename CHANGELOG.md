@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- The system sampler, process list, per-process network and GPU samples
+  work again when the session uses a comma decimal separator, such as after
+  `omarchy region formats pt-BR` or with `LC_ALL=de_DE.UTF-8`. The sampler no
+  longer loops on "System sampler stopped producing data; restarting"
+  ([#45](https://github.com/BVisagie/omarchy-quadrant/issues/45)).
+- Disk and system information no longer fail to find tools like `readlink`,
+  `ip` and `lspci` under a Turkish locale.
+
 ## 1.3.0 — 2026-12-07
 
 ### Added
