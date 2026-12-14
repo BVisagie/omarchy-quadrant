@@ -25,6 +25,11 @@
 #   QUADRANT_STREAM_TICKS=N   exit after N ticks (tests only)
 
 set -euo pipefail
+# Machine-readable output only: pin the locale so $EPOCHREALTIME uses '.'
+# (not a comma, as in pt_BR/de_DE) and [A-Za-z] / ${x,,} stay ASCII
+# (tr_TR folds I to dotless ı), while keeping UTF-8 text intact.
+# LC_ALL, not LC_NUMERIC, because an inherited LC_ALL overrides LC_*.
+export LC_ALL=C.UTF-8
 
 if (( BASH_VERSINFO[0] < 5 )); then
   echo "quadrant-stream: bash >= 5 is required" >&2
