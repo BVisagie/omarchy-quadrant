@@ -130,6 +130,25 @@ ShellRoot {
       compare(store.openPanels, 1)
       verify(store.procSampleWanted && store.procExpandedWanted)
     }
+    function test_hardware_power_viewer_requires_visible_unlocked_hardware() {
+      var panel = findChild(first, "stubPanel")
+      panel.showTab("hardware")
+      verify(first.viewerState.hardwareTab && !first.viewerState.gpuPower)
+      panel.gpuPowerRequested = true
+      verify(shared.viewers[first.viewerId].gpuPower)
+      panel.settingsOpen = true
+      verify(!first.viewerState.gpuPower)
+      panel.settingsOpen = false
+      host.sessionLocked = true
+      verify(!first.viewerState.gpuPower)
+      host.sessionLocked = false
+      panel.currentTab = "cpu"
+      verify(!first.viewerState.gpuPower)
+      panel.currentTab = "hardware"
+      panel.close()
+      verify(!first.viewerState.gpuPower)
+      panel.gpuPowerRequested = false
+    }
     function test_hidden_bar_drops_gpu_segment_demand() {
       verify(first.viewerState.gpuSegment)
       host.barHidden = true

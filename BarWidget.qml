@@ -95,6 +95,7 @@ BarWidget {
     diskTab: panelOpenOn("disk"),
     netTab: panelOpenOn("net"),
     hardwareTab: panelOpenOn("hardware"),
+    gpuPower: panelOpenOn("hardware") && panelLoader.item.gpuPowerRequested === true,
     expandedProcesses: !locked && !!panelLoader.item && panelLoader.item.expandedProcesses === true,
     open: opened && !locked
   })

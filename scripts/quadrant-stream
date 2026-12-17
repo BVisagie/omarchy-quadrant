@@ -414,7 +414,12 @@ read_gpu_fields() {
     read_int_file "$gpu_temp_edge_f" te
     if [[ -n $te ]]; then te=$(( te / 1000 )); fi
     read_int_file "$gpu_power_f" pw
-    if [[ -n $pw ]]; then pw=$(( pw / 1000000 )); fi
+    # Literal decimal separator keeps the JSON locale independent and fork-free.
+    if [[ -n $pw && ${#pw} -le 16 ]]; then
+      printf -v pw '%d.%06d' "$(( 10#$pw / 1000000 ))" "$(( 10#$pw % 1000000 ))"
+    else
+      pw=""
+    fi
     if [[ -n $gpu_sclk_f ]]; then
       local line f
       while IFS= read -r line; do

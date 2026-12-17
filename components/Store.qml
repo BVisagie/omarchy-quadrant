@@ -203,7 +203,7 @@ Item {
   }
 
   function recomputeViewers() {
-    var seg = 0, gpuTab = 0, cpuTab = 0, memTab = 0, diskTab = 0, netTab = 0, hardwareTab = 0, open = 0, expanded = 0
+    var seg = 0, gpuTab = 0, gpuPower = 0, cpuTab = 0, memTab = 0, diskTab = 0, netTab = 0, hardwareTab = 0, open = 0, expanded = 0
     var total = 0, active = 0
     for (var k in viewers) {
       var v = viewers[k]
@@ -216,13 +216,17 @@ Item {
       if (v.open && v.memTab) memTab++
       if (v.open && v.diskTab) diskTab++
       if (v.netTab) netTab++
-      if (v.open && v.hardwareTab) hardwareTab++
+      if (v.open && v.hardwareTab) {
+        hardwareTab++
+        if (v.gpuPower) gpuPower++
+      }
       if (v.open) open++
       if (v.open && v.expandedProcesses && (v.cpuTab || v.memTab || v.diskTab)) expanded++
     }
     updatingViewers = true
     gpuSegmentViewers = seg
     gpuTabViewers = gpuTab
+    gpuPowerViewers = gpuPower
     cpuTabViewers = cpuTab
     memTabViewers = memTab
     diskTabViewers = diskTab
@@ -246,12 +250,16 @@ Item {
   readonly property bool integratedControlWanted: !!(integratedGpu && integratedGpu.vendor === "amd"
     && !sameAmdDevice && cpuTabViewers > 0)
   onGpuControlNeededChanged: if (gpuStoreReady) ensureGpuControlDirectory()
-  onCpuTabViewersChanged: if (cpuTabViewers === 0) igpuProc.stop()
+  onCpuTabViewersChanged: if (cpuTabViewers === 0) {
+    igpuProc.stop()
+    integratedGpuCollectionState = "held"
+  }
   property int gpuControlGeneration: 1
   property string gpuControlLastSignature: ""
   property double gpuPolicyNowMs: 0
   property string gpuControlError: ""
-  readonly property bool amdDemand: gpuSegmentViewers > 0 || gpuTabViewers > 0
+  // Hardware needs stream watts only. Keep DRM process sampling separate.
+  readonly property bool amdDemand: gpuSegmentViewers > 0 || gpuTabViewers > 0 || gpuPowerViewers > 0
   readonly property bool sameAmdDevice: !!(gpu && integratedGpu && gpu.vendor === "amd"
     && integratedGpu.vendor === "amd" && gpu.deviceId === integratedGpu.deviceId && gpu.path === integratedGpu.path)
   readonly property string gpuControlSignature: Model.gpuControlSignature(gpu,
@@ -1090,7 +1098,7 @@ Item {
   readonly property bool hardwareAvailable: (hardwareInventory !== null && (hardwareInventory.sensors.length > 0
     || hardwareInventory.batteries.length > 0 || hardwareInventory.packages.length > 0))
     || detectedGpus.length > 1 || detectedGpus.some(function (g) { return g.telemetryAvailable === false })
-    || cfg.sensorId !== "" || hardwareError !== ""
+    || Model.gpuPowerCapable(gpu, integratedGpu) || cfg.sensorId !== "" || hardwareError !== ""
   // CPU shows a total only when every package can be read. Hardware retains
   // individual denied counters for diagnosis; R refreshes access hints.
   readonly property bool cpuPackagePowerAvailable: hardwareInventory !== null && hardwareInventory.packages.length > 0
@@ -1439,6 +1447,11 @@ Item {
     if (data.vendor === "intel") live = Model.normalizeIntelGpu(Model.parseKeyValues(data.payload))
     else if (data.vendor === "amd") live = Model.normalizeAmdGpu(Model.parseKeyValues(data.payload))
     if (live) {
+      if (data.vendor === "amd") {
+        live.generation = data.generation
+        live.path = integratedGpu.path
+        live.acquiredMs = data.monoMs
+      }
       integratedGpuLive = applyDrmOverlay(data, "igpu", live)
       integratedGpuError = ""
       return
@@ -1514,6 +1527,8 @@ Item {
     if (!live) live = { kind: data.vendor || "" }
     live = applyDrmOverlay(data, "discrete", live)
     if (data.vendor === "amd" && data.state === "fresh") {
+      live.generation = data.generation
+      live.path = gpu.path
       live.acquiredAt = data.ts
       live.acquiredMs = data.monoMs
       discreteGpuLive = live

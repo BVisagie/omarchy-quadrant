@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import "components" as Components
+import "lib/index.mjs" as Model
 
 ShellRoot {
   id: harness
@@ -19,6 +20,7 @@ ShellRoot {
     settingsRaw: ({ barIntervalMs: 250, panelIntervalMs: 500, integratedGpuDevice: "none" })
     saveIntervalMs: 60000
   }
+  FileView { id: monitoring; path: harness.root + "/monitoring"; blockWrites: true; printErrors: false }
   FileView { id: status; path: harness.root + "/class/drm/card0/device/power/runtime_status"; printErrors: false }
   FileView { id: busy; path: harness.root + "/class/drm/card0/device/gpu_busy_percent"; printErrors: false }
 
@@ -33,6 +35,9 @@ ShellRoot {
       slot: card === "card0" ? "0000:03:00.0" : "0000:04:00.0", path: root + "/class/drm/" + card + "/device" }
   }
   function later(next) { waitUntil = ticks + 8; phase = next }
+  function powerRow() {
+    return Model.powerOverview(null, {}, {}, store).rows[0]
+  }
   function measuredCount() {
     return store.gpuHistory.filter(function(p) { return p.gap !== 1 }).length
   }
@@ -43,7 +48,7 @@ ShellRoot {
     repeat: true
     onTriggered: {
       harness.ticks++
-      harness.check(harness.ticks < 150, "deadline exceeded")
+      harness.check(harness.ticks < 180, "deadline exceeded")
       if (harness.phase === 0) {
         if (!store.gpuTopologyReady || !store.streamLive || !store.gpuControlPath) return
         store.setGpu(harness.target("card0"))
@@ -99,11 +104,38 @@ ShellRoot {
         harness.later(8)
       } else if (harness.phase === 8 && harness.ticks >= harness.waitUntil) {
         harness.check(store.sameAmdDevice && store.integratedGpuLive && store.integratedGpuLive.busy === 65, "same-device CPU demand was not combined")
+        harness.check(harness.powerRow().label === "APU package" && harness.powerRow().watts === 4.8, "missing APU fallback")
         store.clearViewer("cpu")
+        harness.check(!harness.powerRow(), "APU reading outlived CPU demand")
         harness.later(9)
       } else if (harness.phase === 9 && harness.ticks >= harness.waitUntil) {
         harness.check(store.amdCollectionState === "held" && store.streamProcessId === harness.streamPid, "last CPU close did not suppress shared device")
-        console.log("QGPUPOWER ok (two viewers, hidden/sleeping/detail/settings/refresh, age, gaps, zero, selection, CPU demand)")
+        monitoring.setText("overview")
+        store.setIntegratedGpu(null)
+        store.setViewer("overview", { open: true, hardwareTab: true })
+        harness.later(10)
+      } else if (harness.phase === 10 && harness.ticks >= harness.waitUntil) {
+        harness.check(!store.amdDemand && !store.discretePollWanted && harness.powerRow().watts === null, "automatic overview demand")
+        status.path = harness.root + "/class/drm/card1/device/power/runtime_status"
+        store.setViewer("overview", { open: true, hardwareTab: true, gpuPower: true })
+        store.setViewer("another", { open: true, hardwareTab: true, gpuPower: true })
+        harness.later(11)
+      } else if (harness.phase === 11 && harness.ticks >= harness.waitUntil) {
+        harness.check(store.gpuPowerViewers === 2 && !store.discretePollWanted, "watts requested DRM rows")
+        harness.check(harness.powerRow().watts === 4.8, "fractional AMD watts lost")
+        store.clearViewer("another")
+        status.setText("suspended\n")
+        harness.later(12)
+      } else if (harness.phase === 12 && harness.ticks >= harness.waitUntil) {
+        harness.check(store.gpuPowerViewers === 1 && harness.powerRow().watts === null && store.amdCollectionState === "sleeping", "sleep retained watts")
+        status.setText("active\n")
+        harness.later(13)
+      } else if (harness.phase === 13 && harness.ticks >= harness.waitUntil) {
+        harness.check(harness.powerRow().watts === 4.8, "wake did not restore watts")
+        store.setViewer("overview", { open: true, hardwareTab: true })
+        harness.check(!store.amdDemand && harness.powerRow().watts === null, "power demand outlived opt-in")
+        store.clearViewer("overview")
+        console.log("QGPUPOWER ok (two viewers, hidden/sleeping/detail/settings/refresh, age, gaps, zero, selection, CPU demand, Hardware opt-in)")
         Qt.quit()
       }
     }

@@ -59,10 +59,10 @@ ShellRoot {
       check(store.gpuHistory.length >= 3 && store.gpuHistory[2].gap === 1 && store.gpuCollectionText.indexOf("last read 4s ago") >= 0, "sleep gap/age")
     } else if (phase === 9) {
       check(store.nvidiaCollectionState === "waiting" && !store.gpuLive, "metadata revived sleeping sample")
-      store.gpuPowerViewers = 1
+      store.setViewer("hw", { open: true, hardwareTab: true, gpuPower: true })
       store.clearViewer("bar")
       check(store.nvidiaMode === "summary", "power demand")
-      store.gpuPowerViewers = 0
+      store.clearViewer("hw")
       check(!store.nvidiaMode && store.nvidiaCollectionState === "held", "last viewer close")
       store.setViewer("bar", { gpuSegment: true })
       store.setGpu(Object.assign({}, store.gpu, { card: "card1" }))

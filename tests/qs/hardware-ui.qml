@@ -22,6 +22,7 @@ ShellRoot {
     id: fakePanel
     property bool opened: true
     property bool settingsOpen: false
+    property bool sessionLocked: false
     property bool longWindow: false
     property string currentTab: "hardware"
     property var currentProcessList: null
@@ -125,7 +126,7 @@ ShellRoot {
       fixture.cfg = Model.readSettings({}); fixture.raw = initialRaw; fixture.gpus = initialGpus
       fixture.hardwareError = ""; fixture.selectedGpu = ""; fixture.selectedIntegratedGpu = ""
       fixture.selectionWrites = 0; fixture.lastPatch = ({})
-      fakePanel.opened = true; fakePanel.settingsOpen = false; fakePanel.currentTab = "hardware"
+      fakePanel.opened = true; fakePanel.settingsOpen = false; fakePanel.sessionLocked = false; fakePanel.currentTab = "hardware"
       fakePanel.switches = 0; fakePanel.closes = 0
       view.actionList.leaveFocus(); body.contentY = 0
       state({})
@@ -301,11 +302,77 @@ ShellRoot {
       check(details.expanded)
       check(!coreDetails.expanded, "resizing does not expand the core grid")
     }
+    function test_power_actions_cross_inventory_and_clear_each_session() {
+      var button = findChild(view, "includeGpu")
+      check(button.visible); equal(button.text, "Include GPU")
+      check(!view.gpuPowerRequested)
+      var inventory = findChild(view, "hardwareGpuActions")
+      keyClick(Qt.Key_A); check(button.hasCursor)
+      keyClick(Qt.Key_Down); equal(inventory.selectedIndex, 0)
+      check(!button.hasCursor)
+      keyClick(Qt.Key_Up); check(button.hasCursor)
+      keyClick(Qt.Key_Return); check(view.gpuPowerRequested)
+      equal(button.text, "Exclude GPU"); equal(fixture.selectionWrites, 0)
+      keyClick(Qt.Key_Escape); check(!view.actionList.keyboardActive)
+      check(view.gpuPowerRequested)
+      fakePanel.settingsOpen = true; check(!view.gpuPowerRequested)
+      fakePanel.settingsOpen = false
+      mouseClick(button); check(view.gpuPowerRequested)
+      fakePanel.sessionLocked = true; check(!view.gpuPowerRequested)
+      fakePanel.sessionLocked = false; check(!view.gpuPowerRequested)
+      mouseClick(button); check(view.gpuPowerRequested)
+      fakePanel.opened = false; check(!view.gpuPowerRequested)
+      fakePanel.opened = true
+      mouseClick(button); check(view.gpuPowerRequested)
+      fakePanel.currentTab = "mem"; check(!view.gpuPowerRequested)
+      fakePanel.currentTab = "hardware"
+      mouseClick(button); check(view.gpuPowerRequested)
+      fixture.gpus = [Object.assign({}, initialGpus[1], { card: "card2", deviceId: "0000:08:00.0" })]
+      check(!view.gpuPowerRequested)
+      check(!inventory.visible)
+      keyClick(Qt.Key_A); keyClick(Qt.Key_Down); check(button.hasCursor)
+      keyClick(Qt.Key_Space); check(view.gpuPowerRequested)
+      keyClick(Qt.Key_Space); check(!view.gpuPowerRequested)
+      equal(fixture.selectionWrites, 0)
+      fixture.gpus = []
+      keyClick(Qt.Key_A); check(!view.actionList.keyboardActive)
+    }
+    function test_power_overview_works_with_gpu_only_and_keeps_detail_stats_separate() {
+      var store = realStore()
+      store.hardwareInventory = { sensors: [], packages: [], batteries: [] }
+      store.setGpu({ card: "card1", vendor: "amd", path: "/sys/class/drm/card1/device", name: "Radeon RX" })
+      check(store.hardwareAvailable)
+      var target = createTemporaryObject(hardwareComponent, win.contentItem, { model: store })
+      var card = findChild(target, "powerOverview")
+      check(card.visible)
+      check(texts(card, true).some(function (t) { return t.indexOf("Held · no GPU requested") >= 0 }))
+      check(!store.discretePollWanted); check(!store.amdDemand)
+      store.setGpu({ card: "card1", vendor: "nvidia", deviceId: "0000:03:00.0", name: "RTX" })
+      store.setViewer("hw", { open: true, hardwareTab: true, gpuPower: true })
+      store.nvidiaNowMs = 15000
+      store.nvidiaGpu = { utilPct: 12, powerW: 7.4, acquiredMs: 10000, intervalMs: 13000 }
+      store.nvidiaCollectionState = "fresh"
+      check(texts(card, true).indexOf("7.4 W") >= 0, "overview updates reactively from Store GPU readings")
+      store.nvidiaNowMs = 20000
+      check(texts(card, true).some(function (t) { return t.indexOf("last read 10s ago") >= 0 }), "overview age updates reactively")
+      store.clearViewer("hw")
+      check(texts(card, true).some(function (t) { return t.indexOf("Held · no GPU requested") >= 0 && t.indexOf("7.4 W") >= 0 }), "held overview retains last value and age")
+      store.setGpu({ card: "card1", vendor: "intel" })
+      check(!card.visible); check(!store.hardwareAvailable)
+      var battery = Object.assign({}, initialRaw.batteries[0], { status: "Discharging", powerW: 4.8, powerEstimated: true })
+      fixture.raw = Object.assign({}, initialRaw, { batteries: [battery, initialRaw.batteries[1]] })
+      var visible = texts(view, true)
+      check(visible.indexOf("Battery discharge") >= 0)
+      check(visible.some(function (t) { return t.indexOf("estimated from voltage") >= 0 }))
+      equal(visible.filter(function (t) { return t === "40 W" }).length, 1)
+      equal(visible.filter(function (t) { return t === "4.8 W" }).length, 1)
+      check(visible.indexOf("0 RPM · stopped") >= 0)
+    }
     function test_gpu_details_preserve_auto_with_keyboard_and_pointer() {
       equal(findChild(view.actionList, "actionButton_0").text, "Details")
       equal(findChild(view.actionList, "actionButton_1").text, "Details")
       keyClick(Qt.Key_A); check(view.actionList.keyboardActive)
-      keyClick(Qt.Key_Down); keyClick(Qt.Key_Return)
+      keyClick(Qt.Key_Down); keyClick(Qt.Key_Down); keyClick(Qt.Key_Return)
       equal(fixture.selectedGpu, ""); equal(fakePanel.currentTab, "gpu")
       equal(view.actionList.runner.message, ""); check(!view.actionList.runner.busy)
       fakePanel.currentTab = "hardware"; wait(20)

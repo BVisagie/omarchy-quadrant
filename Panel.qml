@@ -29,6 +29,8 @@ Panel {
   property string currentTab: "cpu"
   property bool longWindow: false
   property bool settingsOpen: false
+  readonly property bool sessionLocked: !!(hostWidget && hostWidget.locked)
+  readonly property bool gpuPowerRequested: hardwareTab.gpuPowerRequested
 
   // Single cursor over the active tab's process rows, driven by ↑/↓ and
   // by the mouse. The list retains the selected member identity.

@@ -12,6 +12,7 @@ Item {
   property bool popoutSwitchClosing: false
   property bool settingsOpen: false
   property bool expandedProcesses: false
+  property bool gpuPowerRequested: false
   property string currentTab: "cpu"
   property int steps: 0
   function open() { opened = true }

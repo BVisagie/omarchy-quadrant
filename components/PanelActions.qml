@@ -9,6 +9,7 @@ import "." as Components
 Column {
   id: root
   property var panel: null
+  property var coordinator: root
   property var entries: []
   property var details: ({})
   property string context: ""
@@ -45,7 +46,7 @@ Column {
   function activate() { if (selectedIndex >= 0) trigger(selectedIndex) }
   function revealFeedback() {
     if (keyboardActive && panel && panel.opened && !panel.settingsOpen && !panel.searchFocused
-        && panel.currentActions === root && runner.message !== ""
+        && panel.currentActions === coordinator && runner.message !== ""
         && typeof panel.scrollActionItem === "function") panel.scrollActionItem(feedback)
   }
   function unavailableReason(entry) {
