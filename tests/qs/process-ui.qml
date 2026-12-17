@@ -594,6 +594,102 @@ ShellRoot {
       compare(fakePanel.switches, 0)
       tryVerify(function () { return searchField() === null })
     }
+    function hoverRow(row, x) {
+      var px = x === undefined ? 40 : x
+      mouseMove(row, px, row.height / 2)
+      mouseMove(row, px + 6, row.height / 2)
+    }
+    function test_pointer_hover_clears_on_exit_and_reorder() {
+      var list = findChild(roster, "processRows")
+      roster.sortMode = "value"
+      roster.rows = [group(1, 1, "first", 5), group(2, 2, "second", 4), group(3, 3, "third", 3)]
+      wait(30)
+      mouseMove(catcher, 1, 1)
+      var row0 = list.itemAtIndex(0), row1 = list.itemAtIndex(1)
+      var tip0 = findChild(row0, "processToolTip"), tip1 = findChild(row1, "processToolTip")
+      verify(tip0 !== null && tip1 !== null)
+      // First entry only primes the pointer; deliberate movement selects the row.
+      mouseMove(row0, 40, row0.height / 2)
+      verify(!roster.cursorActive)
+      mouseMove(row0, 46, row0.height / 2)
+      tryCompare(roster, "cursorIndex", 0)
+      verify(roster.cursorActive && roster.pointerCursor && row0.hasCursor)
+      tryCompare(tip0, "visible", true, 1500)
+      // Moving between rows transfers hover without clearing to -1.
+      var cleared = false
+      var conn = function () { if (!roster.cursorActive) cleared = true }
+      roster.cursorActiveChanged.connect(conn)
+      hoverRow(row1)
+      roster.cursorActiveChanged.disconnect(conn)
+      compare(roster.cursorIndex, 1)
+      verify(!cleared && roster.pointerCursor)
+      tryCompare(tip0, "visible", false)
+      tryCompare(tip1, "visible", true, 1500)
+      // Moving into the right scrollbar gutter clears pointer hover.
+      mouseMove(list, list.rowWidth + 2, row1.y + row1.height / 2)
+      tryCompare(roster, "cursorActive", false)
+      compare(roster.cursorIndex, -1)
+      verify(!roster.pointerCursor)
+      tryCompare(tip1, "visible", false)
+      // Moving upward onto the list header (still inside the roster) clears pointer hover.
+      hoverRow(row0)
+      verify(roster.cursorActive && roster.pointerCursor)
+      mouseMove(roster, 40, list.y - 4)
+      tryCompare(roster, "cursorActive", false)
+      // Reordering while hovered keeps pointer ownership so leaving clears the moved row.
+      hoverRow(list.itemAtIndex(0))
+      compare(roster.selectedRow.pid, 1)
+      roster.rows = [group(3, 3, "third", 9), group(2, 2, "second", 6), group(1, 1, "first", 1)]
+      tryCompare(roster, "cursorIndex", 2)
+      verify(roster.pointerCursor && roster.selectedRow.pid === 1)
+      mouseMove(catcher, 1, list.y + list.height + 20)
+      tryCompare(roster, "cursorActive", false)
+      compare(roster.cursorIndex, -1)
+      verify(!roster.pointerCursor)
+      // Shrinking the list beneath a stationary pointer clears a surviving hovered row.
+      hoverRow(list.itemAtIndex(2))
+      compare(roster.selectedRow.pid, 1)
+      roster.rows = [group(3, 3, "third", 9), group(1, 1, "first", 1)]
+      tryCompare(list, "count", 2)
+      tryCompare(roster, "cursorActive", false)
+      // Hiding the list (e.g. opening settings) drops pointer hover too.
+      hoverRow(list.itemAtIndex(0))
+      verify(roster.cursorActive && roster.pointerCursor)
+      roster.visible = false
+      verify(!roster.cursorActive && !roster.pointerCursor)
+      roster.visible = true
+      mouseMove(catcher, 1, 1)
+    }
+    function test_pointer_hover_clears_after_scroll_and_preserves_keyboard() {
+      var list = findChild(roster, "processRows")
+      roster.expanded = true
+      wait(30)
+      list.positionViewAtIndex(80, ListView.Beginning)
+      wait(30)
+      var row = list.itemAtIndex(82)
+      hoverRow(row)
+      compare(roster.cursorIndex, 82)
+      verify(roster.pointerCursor)
+      mouseMove(catcher, 1, 1)
+      tryCompare(roster, "cursorActive", false)
+      // Handing off from hover to keyboard keeps selection when the pointer leaves.
+      hoverRow(row)
+      compare(roster.cursorIndex, 82)
+      roster.moveCursor(1)
+      compare(roster.cursorIndex, 83)
+      verify(!roster.pointerCursor)
+      mouseMove(catcher, 1, 1)
+      wait(20)
+      verify(roster.cursorActive && roster.cursorIndex === 83 && !roster.pointerCursor)
+      // Entering once (stationary) and leaving or hiding does not drop keyboard selection.
+      mouseMove(row, 40, row.height / 2)
+      mouseMove(list, list.rowWidth + 2, 10)
+      mouseMove(catcher, 1, 1)
+      roster.visible = false
+      wait(10)
+      verify(roster.cursorActive && roster.cursorIndex === 83)
+      roster.visible = true
+    }
   }
 }
 }

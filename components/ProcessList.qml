@@ -44,6 +44,7 @@ Column {
   property string sortMode: "sticky"
   property int cursorIndex: -1
   property bool cursorActive: false
+  property bool pointerCursor: false
   property var selectedRow: null
   property bool pointerPrimed: false
   property point lastPointer: Qt.point(0, 0)
@@ -130,13 +131,23 @@ Column {
   }
   function suspendSearch() { if (searchLoader.item) searchLoader.item.focus = false }
   function reset() { expanded = false; query = ""; suspendSearch(); clearCursor() }
-  function clearCursor() { cursorActive = false; cursorIndex = -1; selectedRow = null }
-  function selectRow(index, reveal) {
+  function clearCursor() { cursorActive = false; pointerCursor = false; cursorIndex = -1; selectedRow = null }
+  function leavePointer() { pointerPrimed = false; if (pointerCursor) clearCursor() }
+  function pointerInRows() {
+    if (!rootHover.hovered || !list || list.height <= 0 || list.rowWidth <= 0) return false
+    var p = rootHover.point.position
+    return p.x >= list.x && p.x < list.x + list.rowWidth && p.y >= list.y && p.y < list.y + list.height
+  }
+  function syncPointerBounds() {
+    if (rootHover.hovered && !pointerInRows()) leavePointer()
+  }
+  function selectRow(index, reveal, fromPointer) {
     if (index < 0 || index >= displayRows.length || errorText !== "") { clearCursor(); return }
     if (panel && panel.currentActions && panel.currentActions.keyboardActive) panel.currentActions.leaveFocus()
     selectedRow = displayRows[index]
     cursorIndex = index
     cursorActive = true
+    pointerCursor = fromPointer === true
     if (reveal !== false) ensureCursorVisible()
   }
   function moveCursor(delta) {
@@ -148,7 +159,7 @@ Column {
   function reconcileCursor() {
     if (!cursorActive || !selectedRow) return
     for (var i = 0; i < displayRows.length; i++) {
-      if (Model.sameProcessSelection(selectedRow, displayRows[i])) { selectRow(i, false); return }
+      if (Model.sameProcessSelection(selectedRow, displayRows[i])) { selectRow(i, false, pointerCursor); return }
     }
     clearCursor()
   }
@@ -209,8 +220,19 @@ Column {
     return moved
   }
   onErrorTextChanged: if (errorText !== "") { leaveMembers(); clearCursor() }
-  onActiveChanged: if (!active) { leaveMembers(); suspendSearch(); clearCursor() }
+  onActiveChanged: if (!active) { pointerPrimed = false; leaveMembers(); suspendSearch(); clearCursor() }
+  onVisibleChanged: if (!visible) leavePointer()
   onExpandedChanged: if (!expanded) { leaveMembers(); query = ""; leaveSearch() }
+
+  // Track hover on the Column rather than ListView (Flickable reparents child
+  // handlers onto contentItem, where coordinates scroll with contentY). Row
+  // transitions stay steady, reordered/pooled delegates cannot strand a
+  // tooltip, and keyboard-owned cursors stay intact.
+  HoverHandler {
+    id: rootHover
+    onHoveredChanged: if (!hovered) root.leavePointer()
+    onPointChanged: root.syncPointerBounds()
+  }
 
   // The real Store shares its resolver across tabs and monitors. Standalone
   // views retain a lazy local fallback without a shell capability.
@@ -445,15 +467,23 @@ Column {
   ListView {
     id: list
     objectName: "processRows"
+    readonly property real rowWidth: Math.max(0, width - Commons.Style.space(8))
     width: root.width
     height: root.errorText !== "" ? 0 : Math.min(contentHeight, root.expanded ? Commons.Style.space(336) : root.displayRows.length * root.rowHeight)
+    onXChanged: root.syncPointerBounds()
+    onYChanged: root.syncPointerBounds()
+    onRowWidthChanged: root.syncPointerBounds()
+    onHeightChanged: root.syncPointerBounds()
     model: root.presentedRows
     clip: true
     reuseItems: true
     cacheBuffer: 0
     interactive: root.expanded && contentHeight > height
     boundsBehavior: Flickable.StopAtBounds
-    Controls.ScrollBar.vertical: Controls.ScrollBar { }
+    Controls.ScrollBar.vertical: Controls.ScrollBar {
+      id: scrollBar
+      onHoveredChanged: if (visible && hovered && size < 1) root.leavePointer()
+    }
 
     delegate: Ui.CursorSurface {
       id: delegateRoot
@@ -473,7 +503,7 @@ Column {
       }
       readonly property string coverageText: modelData.known !== undefined && modelData.known < modelData.n
                                              ? " · " + modelData.known + "/" + modelData.n + " measured" : ""
-      width: list.width - Commons.Style.space(8)
+      width: list.rowWidth
       height: root.rowHeight
       hasCursor: root.cursorActive && root.cursorIndex === index
       foreground: root.foreground
@@ -606,10 +636,12 @@ Column {
         // Scrolling/reordering under a stationary pointer must not steal
         // the keyboard's logical target. Select on deliberate movement.
         onPositionChanged: function (mouse) {
-          if (root.pointerMoved(delegateRoot, mouse)) root.selectRow(delegateRoot.index)
+          if (!(scrollBar.visible && scrollBar.hovered && scrollBar.size < 1) && root.pointerMoved(delegateRoot, mouse))
+            root.selectRow(delegateRoot.index, undefined, true)
         }
       }
       Ui.PanelToolTip {
+        objectName: "processToolTip"
         visible: delegateRoot.hasCursor && (!delegateRoot.isMember || nameText.truncated || memberLabel.truncated)
         text: delegateRoot.displayName + " · " + delegateRoot.memberText + delegateRoot.coverageText
               + (delegateRoot.modelData.hint ? " · " + delegateRoot.modelData.hint : "")
