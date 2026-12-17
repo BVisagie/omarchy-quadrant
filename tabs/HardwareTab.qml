@@ -170,20 +170,16 @@ Item {
 
       Repeater {
         model: root.overview.rows
-        delegate: Column {
+        delegate: Components.StatRow {
           id: powerRow
           required property var modelData
           width: parent.width
-          spacing: Commons.Style.space(2)
-          Components.StatRow {
-            width: parent.width
-            label: powerRow.modelData.label
-            labelMaximumRatio: 0.7
-            value: Model.formatWatts(powerRow.modelData.watts)
-            valueBold: true
-            wrapValue: true
-          }
-          Note { text: powerRow.modelData.note }
+          label: powerRow.modelData.label
+          labelMaximumRatio: 0.7
+          value: Model.formatWatts(powerRow.modelData.watts)
+          note: powerRow.modelData.note || ""
+          valueBold: true
+          wrapValue: true
         }
       }
       Ui.Button {
@@ -324,6 +320,7 @@ Item {
                 text: batteryRow.peripheral ? (batteryRow.modelData.model || batteryRow.modelData.name)
                   : "System battery · " + batteryRow.modelData.name
                 color: Commons.Color.foreground
+                font.pixelSize: Commons.Style.font.bodySmall
                 font.bold: true
               }
               Components.MetricReadout {
@@ -338,10 +335,7 @@ Item {
                 visible: batteryRow.peripheral
                 label: "Charge"
                 value: Model.formatPct(batteryRow.reading ? batteryRow.reading.chargePct : null)
-              }
-              Note {
-                visible: batteryRow.peripheral
-                text: batteryRow.statusText
+                note: batteryRow.statusText
               }
               Components.CompositionBar {
                 width: parent.width

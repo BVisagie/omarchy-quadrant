@@ -113,7 +113,7 @@ Column {
             text: row.modelData.value
             color: Commons.Color.foreground
             font.family: Commons.Style.font.family
-            font.pixelSize: Commons.Style.font.body
+            font.pixelSize: Commons.Style.font.bodySmall
             width: parent.width
             wrapMode: Text.WrapAnywhere
             maximumLineCount: row.modelData.kind === "copy" ? 10 : 2

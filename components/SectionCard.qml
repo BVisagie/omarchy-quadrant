@@ -30,7 +30,7 @@ Rectangle {
         text: root.title
         color: Commons.Color.foreground
         font.family: Commons.Style.font.family
-        font.pixelSize: Commons.Style.font.caption
+        font.pixelSize: Commons.Style.font.body
         font.bold: true
         width: parent.width
         wrapMode: Text.Wrap

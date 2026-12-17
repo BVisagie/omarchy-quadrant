@@ -25,6 +25,9 @@ Column {
     property bool tile: false
     readonly property var reading: root.readings[sensor.id] || null
     readonly property string value: Model.sensorValue(sensor, reading, root.temperatureUnit)
+    // Before the first sample the value shows "--" and no line is added,
+    // so the tab keeps its size when readings arrive.
+    readonly property string statusText: reading ? reading.status : sensor.gpu ? "Read on the GPU detail tab" : ""
     readonly property color valueColor: sensor.kind === "temperature" && reading
       && reading.value !== null && reading.criticalC !== null && reading.value >= reading.criticalC
       ? Commons.Color.urgent : Commons.Color.foreground
@@ -48,6 +51,7 @@ Column {
         visible: !cell.tile
         label: cell.sensor.label
         value: cell.value
+        note: cell.tile ? "" : cell.statusText
         valueColor: cell.valueColor
         wrapValue: true
       }
@@ -67,17 +71,15 @@ Column {
         text: cell.value
         color: cell.valueColor
         font.family: Commons.Style.font.family
-        font.pixelSize: Commons.Style.font.body
+        font.pixelSize: Commons.Style.font.bodySmall
         font.features: ({ "tnum": 1 })
         width: parent.width
         wrapMode: Text.Wrap
       }
       Text {
         textFormat: Text.PlainText
-        // Before the first sample the value shows "--" and no line is added,
-        // so the tab keeps its size when readings arrive.
-        text: cell.reading ? cell.reading.status : cell.sensor.gpu ? "Read on the GPU detail tab" : ""
-        visible: text !== ""
+        text: cell.statusText
+        visible: cell.tile && cell.statusText !== ""
         color: root.dim
         font.family: Commons.Style.font.family
         font.pixelSize: Commons.Style.font.caption

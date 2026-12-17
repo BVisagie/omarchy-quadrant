@@ -92,14 +92,10 @@ Item {
     if (live.vramTotal === null || live.vramTotal === undefined) return Model.formatBytes(live.vramUsed)
     return Model.formatBytes(live.vramUsed) + " of " + Model.formatBytes(live.vramTotal)
   }
-  readonly property string tempText: {
-    if (!live || live.tempC === null || live.tempC === undefined) return "--"
-    var unit = model && model.cfg ? model.cfg.temperatureUnit : "celsius"
-    var t = Model.formatTemp(live.tempC, unit)
-    if (details && details.tempJunctionC !== null && details.tempJunctionC !== undefined)
-      t += " · " + Model.formatTemp(details.tempJunctionC, unit) + " junction" + (detailAge ? " (" + detailAge + ")" : "")
-    return t
-  }
+  readonly property bool hasJunctionTemp: !!(details && details.tempJunctionC !== null && details.tempJunctionC !== undefined)
+  readonly property string tempUnit: model && model.cfg && model.cfg.temperatureUnit ? String(model.cfg.temperatureUnit) : "celsius"
+  readonly property string tempText: !live || live.tempC === null || live.tempC === undefined ? "--" : Model.formatTemp(live.tempC, tempUnit)
+  readonly property string junctionTempText: hasJunctionTemp ? Model.formatTemp(details.tempJunctionC, tempUnit) : "--"
   readonly property string clockText: {
     if (!live) return "--"
     if (vendor === "intel") return Model.formatMhz(live.freqCurMhz) + " / " + Model.formatMhz(live.freqMaxMhz)
@@ -233,8 +229,26 @@ Item {
           title: "Device"
           id: deviceDetails
           readonly property bool hasMemoryClock: !!(root.details && root.details.memoryClockSource !== undefined && root.details.memoryClockSource !== "")
+          readonly property string detailAgeText: {
+            if (!root.detailAge) return ""
+            var names = []
+            if (root.hasJunctionTemp) names.push("Junction")
+            if (hasMemoryClock) names.push("Memory clock")
+            if (!names.length) return ""
+            var label = names.length === 1 ? names[0] : names[0] + " & " + names[1].toLowerCase()
+            return label + " · " + root.detailAge
+          }
 
           Components.StatRow { width: parent.width; wrapValue: true; label: "Temperature"; value: root.tempText }
+
+          Components.StatRow {
+            objectName: "gpuJunctionTemp"
+            width: parent.width
+            wrapValue: true
+            visible: root.hasJunctionTemp
+            label: "Junction"
+            value: root.junctionTempText
+          }
 
           Components.StatRow { width: parent.width; wrapValue: true; label: "GPU power"; value: root.live ? Model.formatWatts(root.live.powerW) : "--"; visible: root.vendor !== "intel" }
 
@@ -250,7 +264,7 @@ Item {
             width: parent.width
             visible: deviceDetails.hasMemoryClock
             label: "Memory clock"
-            value: Model.formatGpuClock(root.details ? root.details.memoryClockMhz : null) + (root.detailAge ? " · " + root.detailAge : "")
+            value: Model.formatGpuClock(root.details ? root.details.memoryClockMhz : null)
           }
           Components.StatRow {
             wrapValue: true
@@ -268,6 +282,18 @@ Item {
               label: String(modelData.id || "")
               value: Model.formatPct(modelData.busy, 1)
             }
+          }
+
+          Text {
+            objectName: "gpuDetailAgeNote"
+            textFormat: Text.PlainText
+            visible: deviceDetails.detailAgeText !== ""
+            text: deviceDetails.detailAgeText
+            color: root.pal.dim
+            font.family: Commons.Style.font.family
+            font.pixelSize: Commons.Style.font.caption
+            width: parent.width
+            wrapMode: Text.Wrap
           }
 
           Components.Disclosure {

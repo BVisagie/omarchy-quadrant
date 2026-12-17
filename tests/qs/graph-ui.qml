@@ -272,12 +272,23 @@ ShellRoot {
       var reading = findChild(view, "gpuActivityReading")
       verify(reading.hint.indexOf("Frequency estimate · not measured busy time") === 0)
       verify(reading.hint.indexOf("Live · last read 0s ago") > 0)
-      verify(findChild(view, "gpuMemoryClock").value.indexOf("last read 3s ago") > 0)
-      verify(view.tempText.indexOf("junction (last read 3s ago)") > 0)
+      var memory = findChild(view, "gpuMemoryClock")
+      var junction = findChild(view, "gpuJunctionTemp")
+      var ageNote = findChild(view, "gpuDetailAgeNote")
+      compare(view.tempText, "40°C")
+      verify(junction.visible && junction.value === "45°C")
+      verify(memory.visible && memory.value === "19 MHz")
+      verify(ageNote.visible && ageNote.text === "Junction & memory clock · last read 3s ago")
+      view.model = Object.assign({}, model, { gpuDetailLive: { memoryClockMhz: 19, memoryClockSource: "pp_dpm_mclk" } })
+      verify(!junction.visible && memory.visible)
+      compare(ageNote.text, "Memory clock · last read 3s ago")
+      view.model = Object.assign({}, model, { gpuDetailLive: { tempJunctionC: 45 } })
+      verify(junction.visible && !memory.visible)
+      compare(ageNote.text, "Junction · last read 3s ago")
       view.model = Object.assign({}, model, { amdCollectionState: "sleeping", gpuDetailLive: null,
         gpuCollectionText: "Sleeping · last read 10s ago" })
       verify(reading.value.indexOf("Last ") === 0)
-      verify(!findChild(view, "gpuMemoryClock").visible)
+      verify(!junction.visible && !memory.visible && !ageNote.visible)
     }
     function test_gpu_without_percentage_and_temporary_poll_failure() {
       var model = { gpu: { card: "card1", vendor: "intel" }, gpuLive: { vramUsed: 4096, vramTotal: null },

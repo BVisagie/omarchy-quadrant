@@ -81,7 +81,7 @@ HardwareFixture {
   readonly property real gpuPolicyNowMs: sample.uptimeS * 1000
   readonly property real gpuReadingAgeMs: amdCollectionState === "sleeping" ? 20000 : 0
   property var gpuLive: ({ busy: 38, vramUsed: 16 * 1073741824 * 0.66, vramTotal: 16 * 1073741824,
-    tempC: 58, powerW: 87, clockMhz: 2140, memoryClockMhz: 1000, memoryClockSource: "pp_dpm_mclk",
+    tempC: 58, tempJunctionC: 68, powerW: 87, clockMhz: 2140, memoryClockMhz: 1000, memoryClockSource: "pp_dpm_mclk",
     acquiredAt: gpuFixtureNow - gpuReadingAgeMs / 1000, acquiredMs: gpuPolicyNowMs - gpuReadingAgeMs })
   property var gpuDisplay: ({ pct: 38, estimated: false })
   readonly property string gpuCollectionText: Model.gpuReadingLabel(amdCollectionState, amdPowerState,

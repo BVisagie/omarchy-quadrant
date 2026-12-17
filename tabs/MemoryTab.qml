@@ -57,19 +57,16 @@ Item {
       for (i = 0; i < m.swaps.length; i++) {
         var sw = m.swaps[i]
         var label = sw.kind
-        var value = sw.file
+        var note = ""
         if (sw.kind === "zram") {
           var base = sw.file.replace(/^.*\//, "")
           var z = zramByDev[base]
           label = base || "zram"
-          var bits = []
-          if (z && z.alg) bits.push(z.alg)
-          bits.push(Model.formatKiB(sw.sizeKb))
-          value = bits.join(" · ")
+          if (z && z.alg) note = z.alg
         } else {
-          value = (sw.file ? sw.file + " · " : "") + Model.formatKiB(sw.sizeKb)
+          note = sw.file || ""
         }
-        out.push({ label: label, value: value })
+        out.push({ label: label, value: Model.formatKiB(sw.sizeKb), note: note })
       }
     }
     return out
@@ -247,6 +244,7 @@ Item {
                 width: parent.width
                 label: modelData.label
                 value: modelData.value
+                note: modelData.note || ""
               }
             }
           }

@@ -506,6 +506,8 @@ ShellRoot {
       keys.forceActiveFocus(); keyClick(Qt.Key_D)
       verify(devices.expanded)
       compare(view.swapDeviceRows.length, 1)
+      compare(view.swapDeviceRows[0].value, Model.formatKiB(1024))
+      compare(view.swapDeviceRows[0].note, "/swapfile")
       view.model = Object.assign({}, model, { sysInfo: { mem: { swaps: [] } } })
       wait(20); verify(!devices.visible, "removing the last device hides the disclosure")
     }

@@ -106,7 +106,11 @@ ShellRoot {
       var components = { cpu: cpuComponent, gpu: gpuComponent, mem: memoryComponent, disk: diskComponent, net: networkComponent }
       var props = { width: data.width, z: 1 }
       if (data.tab === "gpu") props.model = {
-        gpu: { card: "card1", vendor: "intel", name: "Dedicated GPU" }, gpuLive: null, gpuDisplay: null,
+        gpu: { card: "card1", vendor: "amd", driver: "amdgpu", deviceId: "0000:03:00.0", name: "Radeon RX 7900 XTX" },
+        gpuLive: { busy: 8, tempC: 45, powerW: 69, clockMhz: 153, memBusy: 1.0, vramUsed: 2.6 * 1073741824, vramTotal: 24 * 1073741824 },
+        gpuDetailLive: { tempJunctionC: 55, memoryClockMhz: 1249, memoryClockSource: "pp_dpm_mclk" },
+        gpuDetailAge: "last read 0s ago", gpuDisplay: { pct: 8, estimated: false },
+        amdCollectionState: "fresh", gpuCollectionText: "Live · last read 0s ago",
         gpuRows: [], discreteGpus: [], nvidiaError: "", gpuHistory: [], gpuLong: [], cfg: Model.readSettings({}), barIntervalMs: 1000
       }
       var view = createTemporaryObject(components[data.tab], testWindow.contentItem, props)

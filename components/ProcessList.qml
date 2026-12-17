@@ -256,7 +256,7 @@ Column {
       elide: Text.ElideRight
       color: root.foreground
       font.family: root.fontFamily
-      font.pixelSize: Commons.Style.font.caption
+      font.pixelSize: Commons.Style.font.body
       font.bold: true
       anchors.left: parent.left
       anchors.verticalCenter: parent.verticalCenter
@@ -295,7 +295,7 @@ Column {
         text: root.memberView ? root.nameForRow(root.memberView.group) || root.memberView.group.comm : ""
         color: root.foreground
         font.family: root.fontFamily
-        font.pixelSize: Commons.Style.font.body
+        font.pixelSize: Commons.Style.font.bodySmall
         font.bold: true
         elide: Text.ElideRight
       }
@@ -520,7 +520,7 @@ Column {
         visible: delegateRoot.disclosure
         color: root.foreground
         font.family: root.fontFamily
-        font.pixelSize: Commons.Style.font.body
+        font.pixelSize: Commons.Style.font.bodySmall
         anchors.left: parent.left
         anchors.verticalCenter: parent.verticalCenter
       }
@@ -554,7 +554,7 @@ Column {
         text: delegateRoot.displayName
         color: root.foreground
         font.family: root.fontFamily
-        font.pixelSize: Commons.Style.font.body
+        font.pixelSize: Commons.Style.font.bodySmall
         elide: Text.ElideRight
         anchors.left: appIcon.right
         anchors.leftMargin: Commons.Style.space(6)
