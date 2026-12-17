@@ -33,9 +33,12 @@ until the first valid control is published. Readiness does not restart the strea
 
 The stream re-reads control each tick. Device/visibility changes do not restart
 it, and CPU, memory, disk and network continue at their configured cadence.
-All hidden AMD telemetry stops; no background GPU history is collected. AMD
-helpers check the same device demand and generation before reading sysfs or
-launching `gpu-drm`. CPU/iGPU demand for the selected physical AMD device is
+All hidden AMD telemetry stops; no background GPU history is collected.
+Hardware's session-scoped **Include GPU** toggle adds stream-only AMD demand
+under this same PM gate without launching DRM process polling. Settings and
+screen lock remove panel tabs (including Hardware's opt-in) from demand while
+keeping visible bar segments independent of settings. AMD helpers check the same
+device demand and generation before reading sysfs or launching `gpu-drm`. CPU/iGPU demand for the selected physical AMD device is
 combined with GPU bar/detail demand rather than launching a duplicate helper.
 Hardware's GPU-owned sensor exclusion remains in place.
 
@@ -184,8 +187,12 @@ should not silently promise uninterrupted, fresh GPU history.
 This work concerns collection scheduling. It does not require Quadrant to
 change `power/control`, autosuspend delays, driver module parameters, clocks,
 or performance profiles. Keep power-policy configuration with the system.
-Avoid unrelated NVIDIA/Intel collection changes while preserving their current
-behavior under shared contract changes.
+Avoid unrelated Intel collection changes while preserving existing behavior
+under shared contract changes. NVIDIA uses its own serialized, runtime-PM-aware
+helper (`gpu-nvidia.py`) with a bounded autosuspend quiet window; see
+[Measurements — GPU](METRICS.md#gpu). Physical runtime suspend remains
+unverified on both AMD and NVIDIA hardware in this repository (the current test
+host is Intel-only).
 
 ## Fixture validation targets
 

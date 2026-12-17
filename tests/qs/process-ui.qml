@@ -55,6 +55,9 @@ ShellRoot {
     function cleanupTestCase() {
       console.log("QPROCESSUI " + JSON.stringify({ passed: qtest_results.passCount, failed: qtest_results.failCount }))
     }
+    function cleanup() {
+      if (qtest_results.failed) console.error("QPROCESSUI failure: " + qtest_results.functionName + " " + qtest_results.dataTag)
+    }
     function group(pid, start, name, value) {
       var r = Model.nameAndCollapse([{ pid: pid, start: start, comm: name, value: value }], 1)[0]
       r.sortKey = value
@@ -67,6 +70,8 @@ ShellRoot {
       roster.visible = true
       roster.reset()
       roster.errorText = ""
+      roster.memberMetric = "cpu"
+      roster.memberIndex = null
       roster.rows = [group(1, 1, "first", 1), group(2, 2, "second", 2)]
       roster.expandedRows = Array.from({ length: 400 }, function (_, i) { return group(1000 + i, i, "worker-" + i, i) })
       roster.sortMode = "sticky"
@@ -148,6 +153,160 @@ ShellRoot {
       roster.selectRow(0)
       roster.expandedRows = workers(99)
       verify(!roster.cursorActive)
+    }
+    function publish(rows) {
+      var sample = Model.parseProcessSample({ mode: "expanded", rows: rows })
+      roster.memberIndex = Model.processMemberIndex(sample)
+      roster.expandedRows = Model.formatProcessGroups(Model.processGroups(sample, roster.memberMetric), roster.memberMetric)
+    }
+    function workers() {
+      return [{ pid: 7, start: 5, comm: "worker", cpu: 1, ioVisible: true, read: 10, write: 0 },
+              { pid: 8, start: 6, comm: "worker", cpu: 2, ioVisible: true, read: 0, write: 20 }]
+    }
+    function test_member_cursor_survives_reorder_but_not_pid_reuse() {
+      var rows = workers()
+      publish(rows)
+      roster.expanded = true
+      roster.openMembers(0)
+      verify(roster.inspecting)
+      compare(roster.selectedRow.pid, 8)
+      for (var i = 0; i < 10; i++) {
+        rows[0].cpu = i % 2 ? 3 : 1
+        publish(rows)
+        compare(roster.cursorIndex, i % 2)
+        compare(roster.selectedRow.pid, 8)
+      }
+      rows[1].start++
+      publish(rows)
+      verify(roster.inspecting && !roster.cursorActive)
+      roster.moveCursor(1)
+      compare(roster.selectedRow.pid, 7)
+      rows.shift()
+      publish(rows)
+      verify(roster.inspecting && !roster.cursorActive)
+      rows[0].start++
+      publish(rows)
+      verify(!roster.inspecting && !roster.cursorActive)
+    }
+    function test_member_pid_match_lost_data() {
+      return [{ tag: "reuse", reuse: true }, { tag: "exit", reuse: false }]
+    }
+    function test_member_pid_match_lost(data) {
+      var rows = workers()
+      publish(rows)
+      roster.expanded = true
+      roster.query = "7"
+      roster.openMembers(0)
+      compare(roster.cursorIndex, 1)
+      compare(roster.displayRows.length, 2)
+      verify(roster.selectedRow.matched)
+      compare(findChild(roster, "processSubtotal").text, "3.0% · 2/2 measured")
+      if (data.reuse) rows[0].start++
+      else rows.shift()
+      publish(rows)
+      verify(!roster.inspecting && !roster.cursorActive)
+      compare(roster.query, "7")
+      compare(roster.displayRows.length, data.reuse ? 1 : 0)
+    }
+    function test_member_coverage_and_errors() {
+      roster.memberMetric = "io"
+      var rows = workers()
+      publish(rows)
+      roster.expanded = true
+      roster.openMembers(0)
+      rows[1].ioVisible = false
+      rows[1].read = rows[1].write = null
+      publish(rows)
+      verify(roster.inspecting)
+      compare(roster.displayRows[1].valueText, "Restricted")
+      compare(findChild(roster, "processSubtotal").text, "≥ R 10 B/s · ≥ W 0 B/s · 1/2 measured")
+      rows[0].ioVisible = false
+      rows[0].read = rows[0].write = null
+      publish(rows)
+      verify(!roster.inspecting, "complete permission loss returns to results")
+      compare(roster.displayRows[0].valueText, "Restricted")
+      publish(workers())
+      roster.openMembers(0)
+      roster.errorText = "Process sample exceeds the 1 MiB limit"
+      verify(!roster.inspecting && !roster.cursorActive)
+      roster.errorText = ""
+      roster.openMembers(0)
+      verify(roster.inspecting)
+      roster.memberIndex = null
+      verify(!roster.inspecting)
+      publish(rows)
+      roster.openMembers(0)
+      publish([])
+      verify(!roster.inspecting && !roster.cursorActive)
+    }
+    function test_member_group_moves_beyond_cap_and_back() {
+      var rows = Array.from({ length: 400 }, function (_, i) {
+        return { pid: 1000 + i, start: i, comm: "job-" + i, cpu: 1 }
+      })
+      rows[399].cpu = 2
+      publish(rows)
+      roster.expanded = true
+      roster.openMembers(0)
+      rows[399].cpu = 0
+      publish(rows)
+      verify(roster.inspecting)
+      compare(roster.selectedRow.pid, 1399)
+      compare(roster.selectedRow.value, 0)
+      rows[399].cpu = 3
+      publish(rows)
+      roster.leaveMembers()
+      compare(roster.selectedRow.pid, 1399)
+      compare(roster.selectedRow.value, 3)
+      rows[399].cpu = 0
+      publish(rows)
+      roster.query = "1399"
+      roster.openMembers(0)
+      verify(roster.inspecting && roster.selectedRow.matched)
+    }
+    function test_member_pointer_scroll_back_and_narrow_virtualization() {
+      roster.width = 300
+      roster.sortMode = "name"
+      var rows = Array.from({ length: 400 }, function (_, i) {
+        return { pid: 1000 + i, start: i, comm: "job-" + (1000 + i), cpu: 1 }
+      })
+      for (var i = 0; i < 600; i++) rows.push({ pid: 2000 + i, start: i, comm: "job-1102", cpu: 0 })
+      publish(rows)
+      roster.expanded = true
+      roster.query = "job"
+      wait(30)
+      var list = findChild(roster, "processRows")
+      list.positionViewAtIndex(100, ListView.Beginning)
+      list.contentY += 13
+      var y = list.contentY
+      wait(30)
+      var row = list.itemAtIndex(102)
+      verify(row.disclosure)
+      mouseClick(row)
+      tryCompare(roster, "inspecting", true)
+      tryCompare(list, "count", 601)
+      wait(30)
+      compare(list.contentY, list.originY)
+      verify(searchField() === null)
+      verify(list.contentItem.children.length < 25)
+      mouseWheel(list, 90, 90, 0, -120)
+      tryVerify(function () { return list.contentY > list.originY })
+      tryCompare(list, "moving", false)
+      var memberY = list.contentY
+      publish(rows)
+      publish(rows)
+      wait(30)
+      fuzzyCompare(list.contentY, memberY, 0.5)
+      verify(list.contentItem.children.length < 25)
+      mouseClick(findChild(roster, "processBack"))
+      tryCompare(roster, "inspecting", false)
+      wait(30)
+      compare(roster.selectedRow.comm, "job-1102")
+      compare(roster.query, "job")
+      compare(roster.sortMode, "name")
+      fuzzyCompare(list.contentY, y, 0.5)
+      roster.openMembers(102)
+      mouseClick(findChild(roster, "processExpand"))
+      verify(!roster.expanded && !roster.inspecting)
     }
     function test_sorting_in_both_modes() {
       roster.cycleSort()
@@ -434,6 +593,102 @@ ShellRoot {
       keyClick(Qt.Key_Backtab, Qt.ShiftModifier)
       compare(fakePanel.switches, 0)
       tryVerify(function () { return searchField() === null })
+    }
+    function hoverRow(row, x) {
+      var px = x === undefined ? 40 : x
+      mouseMove(row, px, row.height / 2)
+      mouseMove(row, px + 6, row.height / 2)
+    }
+    function test_pointer_hover_clears_on_exit_and_reorder() {
+      var list = findChild(roster, "processRows")
+      roster.sortMode = "value"
+      roster.rows = [group(1, 1, "first", 5), group(2, 2, "second", 4), group(3, 3, "third", 3)]
+      wait(30)
+      mouseMove(catcher, 1, 1)
+      var row0 = list.itemAtIndex(0), row1 = list.itemAtIndex(1)
+      var tip0 = findChild(row0, "processToolTip"), tip1 = findChild(row1, "processToolTip")
+      verify(tip0 !== null && tip1 !== null)
+      // First entry only primes the pointer; deliberate movement selects the row.
+      mouseMove(row0, 40, row0.height / 2)
+      verify(!roster.cursorActive)
+      mouseMove(row0, 46, row0.height / 2)
+      tryCompare(roster, "cursorIndex", 0)
+      verify(roster.cursorActive && roster.pointerCursor && row0.hasCursor)
+      tryCompare(tip0, "visible", true, 1500)
+      // Moving between rows transfers hover without clearing to -1.
+      var cleared = false
+      var conn = function () { if (!roster.cursorActive) cleared = true }
+      roster.cursorActiveChanged.connect(conn)
+      hoverRow(row1)
+      roster.cursorActiveChanged.disconnect(conn)
+      compare(roster.cursorIndex, 1)
+      verify(!cleared && roster.pointerCursor)
+      tryCompare(tip0, "visible", false)
+      tryCompare(tip1, "visible", true, 1500)
+      // Moving into the right scrollbar gutter clears pointer hover.
+      mouseMove(list, list.rowWidth + 2, row1.y + row1.height / 2)
+      tryCompare(roster, "cursorActive", false)
+      compare(roster.cursorIndex, -1)
+      verify(!roster.pointerCursor)
+      tryCompare(tip1, "visible", false)
+      // Moving upward onto the list header (still inside the roster) clears pointer hover.
+      hoverRow(row0)
+      verify(roster.cursorActive && roster.pointerCursor)
+      mouseMove(roster, 40, list.y - 4)
+      tryCompare(roster, "cursorActive", false)
+      // Reordering while hovered keeps pointer ownership so leaving clears the moved row.
+      hoverRow(list.itemAtIndex(0))
+      compare(roster.selectedRow.pid, 1)
+      roster.rows = [group(3, 3, "third", 9), group(2, 2, "second", 6), group(1, 1, "first", 1)]
+      tryCompare(roster, "cursorIndex", 2)
+      verify(roster.pointerCursor && roster.selectedRow.pid === 1)
+      mouseMove(catcher, 1, list.y + list.height + 20)
+      tryCompare(roster, "cursorActive", false)
+      compare(roster.cursorIndex, -1)
+      verify(!roster.pointerCursor)
+      // Shrinking the list beneath a stationary pointer clears a surviving hovered row.
+      hoverRow(list.itemAtIndex(2))
+      compare(roster.selectedRow.pid, 1)
+      roster.rows = [group(3, 3, "third", 9), group(1, 1, "first", 1)]
+      tryCompare(list, "count", 2)
+      tryCompare(roster, "cursorActive", false)
+      // Hiding the list (e.g. opening settings) drops pointer hover too.
+      hoverRow(list.itemAtIndex(0))
+      verify(roster.cursorActive && roster.pointerCursor)
+      roster.visible = false
+      verify(!roster.cursorActive && !roster.pointerCursor)
+      roster.visible = true
+      mouseMove(catcher, 1, 1)
+    }
+    function test_pointer_hover_clears_after_scroll_and_preserves_keyboard() {
+      var list = findChild(roster, "processRows")
+      roster.expanded = true
+      wait(30)
+      list.positionViewAtIndex(80, ListView.Beginning)
+      wait(30)
+      var row = list.itemAtIndex(82)
+      hoverRow(row)
+      compare(roster.cursorIndex, 82)
+      verify(roster.pointerCursor)
+      mouseMove(catcher, 1, 1)
+      tryCompare(roster, "cursorActive", false)
+      // Handing off from hover to keyboard keeps selection when the pointer leaves.
+      hoverRow(row)
+      compare(roster.cursorIndex, 82)
+      roster.moveCursor(1)
+      compare(roster.cursorIndex, 83)
+      verify(!roster.pointerCursor)
+      mouseMove(catcher, 1, 1)
+      wait(20)
+      verify(roster.cursorActive && roster.cursorIndex === 83 && !roster.pointerCursor)
+      // Entering once (stationary) and leaving or hiding does not drop keyboard selection.
+      mouseMove(row, 40, row.height / 2)
+      mouseMove(list, list.rowWidth + 2, 10)
+      mouseMove(catcher, 1, 1)
+      roster.visible = false
+      wait(10)
+      verify(roster.cursorActive && roster.cursorIndex === 83)
+      roster.visible = true
     }
   }
 }

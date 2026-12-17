@@ -101,3 +101,16 @@ test("parseStreamLine accepts optional cf and treats it as missing when absent",
   const badCf = Model.parseStreamLine('{"v":1,"ts":1,"cpu":[1,0,1,1,0,0,0,0],"mem":{"tot":1,"fre":1,"avl":1,"buf":1,"cac":1,"srec":1,"slab":1,"swtot":1,"swfre":1},"cf":"nope"}');
   assert.equal(badCf.cpuFreqMhz, null);
 });
+
+test("PSI keeps genuine zero, drops CPU full and rejects malformed percentages independently", () => {
+  for (const bad of [null, undefined, "", "3.", "4e1", -1, true, [5], 101, Infinity]) {
+    const psi = Model.parseStreamPsi({cs10: 0, cf10: 0, ms10: bad, mf10: 1.25, is10: "100.00", if10: bad});
+    assert.equal(psi.cs10, 0);
+    assert.equal(psi.cf10, undefined);
+    assert.equal(psi.ms10, null);
+    assert.equal(psi.mf10, 1.25);
+    assert.equal(psi.is10, 100);
+    assert.equal(psi.if10, null);
+    assert.equal(Model.parseStreamPsi({cs10: bad}), null);
+  }
+});

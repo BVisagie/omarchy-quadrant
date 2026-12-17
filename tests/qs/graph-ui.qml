@@ -54,6 +54,7 @@ ShellRoot {
     }
     function init() {
       Commons.Style.applyShellValues(initialStyle)
+      graph.pressureMetric = ""; graph.pressureModel = null
       graph.graphLayout = "overlay"; graph.longWindow = false; graph.hoverFraction = -1
       graph.finePoints = Fixture.history(false, "normal"); graph.longPoints = Fixture.history(true, "normal")
       graph.fixedMax = 100; graph.minimumMax = 0; graph.stacked = false; graph.band = false
@@ -67,6 +68,29 @@ ShellRoot {
     function plot(index) { return findChild(graph, index ? "historyPlot_" + index : "historyPlot") }
     function xAt(time, view) {
       return (time - graph.points[graph.points.length - 1].t + graph.windowSeconds) / graph.windowSeconds * (view.plotWidth - 1)
+    }
+    function test_pressure_tracks_mirrored_drive_at_same_time() {
+      graph.graphLayout = "mirrored"
+      graph.pressureMetric = "i"
+      graph.formatValue = function (v) { return Model.formatRate(v * 1048576) }
+      graph.pressureModel = { streamLive: false, sample: { psi: { is10: 50 } },
+        pressureHistory: graph.finePoints.slice(5).map(function (p) { return { t: p.t, is10: 12, if10: 0 } }) }
+      wait(30)
+      var first = plot(0), waits = findChild(graph, "pressurePlot"), legend = findChild(graph, "waitLegend")
+      verify(waits.visible)
+      compare(first.plotWidth, waits.plotWidth)
+      compare(legend.items[0].value, "--")
+      mouseMove(waits, waits.plotWidth / 2, waits.height / 2)
+      tryVerify(function () { return first.hoverInfo !== null })
+      compare(first.hoverInfo.t, waits.hoverInfo.t)
+      compare(legend.items[0].value, "12.0%")
+      compare(legend.items[1].value, "0.0%")
+      mouseMove(first, xAt(graph.points[2].t, first), first.height / 2)
+      tryCompare(first, "hoverIndex", 2)
+      compare(legend.items[0].value, "--")
+      mouseWheel(waits, waits.plotWidth / 2, waits.height / 2, 0, 120)
+      verify(graph.longWindow)
+      verify(!waits.visible)
     }
     function test_aligned_shares_time_scale_hover_and_duration() {
       graph.graphLayout = "aligned"
@@ -248,12 +272,23 @@ ShellRoot {
       var reading = findChild(view, "gpuActivityReading")
       verify(reading.hint.indexOf("Frequency estimate · not measured busy time") === 0)
       verify(reading.hint.indexOf("Live · last read 0s ago") > 0)
-      verify(findChild(view, "gpuMemoryClock").value.indexOf("last read 3s ago") > 0)
-      verify(view.tempText.indexOf("junction (last read 3s ago)") > 0)
+      var memory = findChild(view, "gpuMemoryClock")
+      var junction = findChild(view, "gpuJunctionTemp")
+      var ageNote = findChild(view, "gpuDetailAgeNote")
+      compare(view.tempText, "40°C")
+      verify(junction.visible && junction.value === "45°C")
+      verify(memory.visible && memory.value === "19 MHz")
+      verify(ageNote.visible && ageNote.text === "Junction & memory clock · last read 3s ago")
+      view.model = Object.assign({}, model, { gpuDetailLive: { memoryClockMhz: 19, memoryClockSource: "pp_dpm_mclk" } })
+      verify(!junction.visible && memory.visible)
+      compare(ageNote.text, "Memory clock · last read 3s ago")
+      view.model = Object.assign({}, model, { gpuDetailLive: { tempJunctionC: 45 } })
+      verify(junction.visible && !memory.visible)
+      compare(ageNote.text, "Junction · last read 3s ago")
       view.model = Object.assign({}, model, { amdCollectionState: "sleeping", gpuDetailLive: null,
         gpuCollectionText: "Sleeping · last read 10s ago" })
       verify(reading.value.indexOf("Last ") === 0)
-      verify(!findChild(view, "gpuMemoryClock").visible)
+      verify(!junction.visible && !memory.visible && !ageNote.visible)
     }
     function test_gpu_without_percentage_and_temporary_poll_failure() {
       var model = { gpu: { card: "card1", vendor: "intel" }, gpuLive: { vramUsed: 4096, vramTotal: null },

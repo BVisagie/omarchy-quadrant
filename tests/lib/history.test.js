@@ -100,3 +100,33 @@ test("graphGapSeconds scales with the stream cadence", () => {
   assert.equal(Model.graphGapSeconds(60, true), 151);
   assert.equal(Model.graphGapSeconds("x", false), 8);
 });
+
+test("sparse fields have independent denominators and transient counts", () => {
+  let h = [];
+  for (const [i, p] of [2, null, 8].entries())
+    h = Model.pushBucket(h, { p, u: i, v: i === 1 ? 0 : null, b: null }, 100 + i, 10, 3600);
+  const saved = Model.historyFilePayload({ mem: h }, {}, 102);
+  assert.deepEqual(saved.mem, [{t: 100, n: 3, p: 5, u: 1, v: 0}]);
+  assert.equal(Model.pushBucket(h, {p: 11}, 103, 10, 3600)[0].p, 7);
+  const live = Model.pushBucket([], {p: 12}, 104, 10, 3600);
+  assert.deepEqual(Model.pushBucket(saved.mem, {p: 12}, 104, 10, 3600), live);
+  assert.deepEqual(Model.mergeBuckets(saved.mem, live), live);
+  const savedGap = [{ t: 100, gap: 1, n: 3, p: 50 }];
+  assert.deepEqual(Model.pushBucket(savedGap, { p: 12 }, 104, 10, 3600), live);
+  const gapped = Model.pushBucket(Model.pushBucketGap(live, 112, 10, 3600), { p: 9 }, 114, 10, 3600);
+  assert.deepEqual(Model.historyFilePayload({ mem: gapped }, {}, 114).mem, [{ t: 100, n: 1, p: 12 }, { t: 110, gap: 1, n: 1, p: 9 }]);
+});
+
+test("system pressure survives disk switches and ignores invalid or legacy fields", () => {
+  let h = [];
+  for (let t = 0; t < 7200; t++)
+    h = Model.pushBucket(h, {cs10: 0, is10: t % 2 ? 10 : null}, t, 10, 3600);
+  const saved = Model.historyFilePayload({ pressure: h }, {disk: "by-id:old"}, 7200);
+  assert.equal(saved.pressure.length, 360);
+  assert.ok(saved.pressure.every(p => p.is10 === 10 && p.cs10 === 0 && !p._counts));
+  Object.assign(saved.pressure.at(-1), {ms10: -1, mf10: 101, p: 7, if10: false});
+  const loaded = Model.loadHistoryFile(saved, 7200, 3600, 10);
+  assert.deepEqual(loaded.series.pressure.at(-1), {t: 7190, n: 10, cs10: 0, is10: 10});
+  assert.ok(Model.historySeriesMatches(loaded, "pressure", "by-id:new"));
+  assert.deepEqual(Model.loadHistoryFile({v: 2, mem: [{t: 7190, p: 4}]}, 7200, 3600, 10).series.pressure, []);
+});

@@ -150,6 +150,80 @@ ShellRoot {
       verify(registry.call(target, "setBarSegment", ["cpu", "FaLsE"]).ran)
       verify(!store.segmentEnabled("cpu"))
     }
+    function test_process_members_are_local_to_each_panel() {
+      var store = createTemporaryObject(storeComponent, this, { saveIntervalMs: 60000 })
+      var host = createTemporaryObject(hostComponent, testWindow.contentItem, { store: store })
+      var first = createTemporaryObject(panelComponent, testWindow.contentItem, { hostWidget: host })
+      var second = createTemporaryObject(panelComponent, testWindow.contentItem, { hostWidget: host })
+      first.showTab("cpu")
+      second.showTab("mem")
+      // Inject one shared expanded sample without starting a live helper.
+      store.expandedProcessViewers = 2
+      var rows = [{ pid: 7, start: 5, comm: "worker", cpu: 1, memory: 1024, kind: "rss" },
+                  { pid: 8, start: 6, comm: "worker", cpu: 7, memory: 2048, kind: "rss" },
+                  { pid: 9, start: 7, comm: "editor", cpu: 0, memory: 4096, kind: "rss" }]
+      function sample() {
+        store.applyProcessSample(JSON.stringify({ ok: true, payload: { mode: "expanded", dt: 1, procs: 3, rows: rows } }))
+      }
+      sample()
+      var cpu = first.currentProcessList, mem = second.currentProcessList
+      mem.expanded = true
+      mem.openMembers(0)
+      verify(mem.inspecting)
+      compare(mem.selectedRow.pid, 9)
+      compare(mem.selectedRow.secondaryValueText, "RSS")
+      first.focusProcessKeys()
+      keyClick(Qt.Key_Slash)
+      tryCompare(cpu, "searchFocused", true)
+      keyClick(Qt.Key_7)
+      keyClick(Qt.Key_Return)
+      verify(!cpu.inspecting && !cpu.searchFocused)
+      keyClick(Qt.Key_Enter)
+      verify(cpu.inspecting)
+      compare(cpu.selectedRow.pid, 7)
+      compare(cpu.selectedRow.valueText, "1.0%")
+      keyClick(Qt.Key_Up)
+      compare(cpu.selectedRow.pid, 8)
+      rows[1].cpu = 0
+      sample()
+      compare(cpu.cursorIndex, 1)
+      compare(cpu.selectedRow.pid, 8)
+      compare(mem.selectedRow.pid, 9)
+      keyClick(Qt.Key_Escape)
+      verify(first.opened && !cpu.inspecting && cpu.expanded)
+      compare(cpu.selectedRow.comm, "worker")
+      compare(cpu.query, "7")
+      keyClick(Qt.Key_Return)
+      verify(cpu.inspecting)
+      keyClick(Qt.Key_Slash)
+      tryCompare(cpu, "searchFocused", true)
+      verify(!cpu.inspecting)
+      keyClick(Qt.Key_Down)
+      keyClick(Qt.Key_Return)
+      verify(cpu.inspecting)
+      keyClick(Qt.Key_S)
+      verify(first.settingsOpen && !cpu.inspecting && mem.inspecting)
+      keyClick(Qt.Key_Escape)
+      verify(!first.settingsOpen)
+      cpu.openMembers(0)
+      verify(cpu.inspecting)
+      first.currentTab = "disk"
+      verify(!cpu.inspecting && mem.inspecting)
+      first.currentTab = "cpu"
+      cpu.openMembers(0)
+      verify(cpu.inspecting)
+      cpu.expanded = false
+      verify(!cpu.inspecting && mem.inspecting)
+      cpu.expanded = true
+      cpu.openMembers(0)
+      first.close()
+      verify(!cpu.inspecting && !cpu.expanded && mem.inspecting)
+      second.focusProcessKeys()
+      keyClick(Qt.Key_Escape)
+      verify(second.opened && !mem.inspecting)
+      keyClick(Qt.Key_Escape)
+      verify(!second.opened)
+    }
     function test_duration_buttons_share_window_without_toggling_selected_choice() {
       var hour = findChild(firstGraph, "graphHour")
       var minute = findChild(secondGraph, "graphMinute")
@@ -432,6 +506,8 @@ ShellRoot {
       keys.forceActiveFocus(); keyClick(Qt.Key_D)
       verify(devices.expanded)
       compare(view.swapDeviceRows.length, 1)
+      compare(view.swapDeviceRows[0].value, Model.formatKiB(1024))
+      compare(view.swapDeviceRows[0].note, "/swapfile")
       view.model = Object.assign({}, model, { sysInfo: { mem: { swaps: [] } } })
       wait(20); verify(!devices.visible, "removing the last device hides the disclosure")
     }
@@ -462,8 +538,8 @@ ShellRoot {
       } })
       verify(view)
       wait(20)
-      var pressure = findChild(view, "memoryPressure")
-      compare(pressure.value, "31.2%")
+      var pressure = findChild(view, "waitLegend")
+      compare(pressure.items[0].value, "31.2%")
       verify(!findChild(view, "memoryPressureScale"), "numeric pressure needs no gauge ceiling")
       verify(findChild(view, "memoryAccounting").text.indexOf("total − available") >= 0)
     }
@@ -471,7 +547,7 @@ ShellRoot {
       var store = createTemporaryObject(storeComponent, testCase, { settingsRaw: { barIntervalMs: 250 }, saveIntervalMs: 60000 })
       verify(store)
       function sample(ts, tick) {
-        store.handleSample(JSON.stringify({ v: 1, ts: ts, up: 1000,
+        store.handleSample(JSON.stringify({ v: 1, ts: ts, up: ts, psi: { cs10: 4, ms10: 0, is10: 2 },
           cpu: [100 + tick * 10, 0, 20 + tick, 500 + tick * 10, 0, 0, 0, 0],
           mem: { tot: 1000, fre: 200, avl: 400, buf: 50, cac: 100, srec: 10, slab: 20, swtot: 0, swfre: 0 }, net: [], disk: [] }))
       }
@@ -481,7 +557,7 @@ ShellRoot {
       store.applySettings({ barIntervalMs: 10000 })
       sample(1070, 241)
       compare(store.barIntervalMs, 10000)
-      for (var history of [store.cpuHistory, store.memHistory]) {
+      for (var history of [store.cpuHistory, store.memHistory, store.pressureHistory]) {
         compare(history[0].t, 1010, "old-cadence points remain until they age out")
         compare(history[history.length - 1].t, 1070)
         compare(history.length, 202)

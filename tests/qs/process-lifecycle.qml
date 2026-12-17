@@ -45,8 +45,12 @@ ShellRoot {
           }
           if (Date.now() - harness.changed > 900) { harness.report("done"); Qt.quit() }
         } else if (harness.mode === "inflight" && store.procStats.mode === "expanded") {
+          if (!harness.check(store.procMemberIndex !== null, "expanded sample indexed")) return
           harness.report("expanded")
           store.clearViewer("monitor-a")
+          if (!harness.check(store.procMemberIndex === null, "last viewer releases index immediately")) return
+          store.applyProcessSample(JSON.stringify({ ok: true, payload: store.procSample }))
+          if (!harness.check(store.procMemberIndex === null, "late sample cannot restore index")) return
           harness.changed = Date.now()
           harness.stage = 5
         } else if (harness.mode !== "inflight" && store.procStats && store.procStats.dt > 0) {
@@ -67,11 +71,20 @@ ShellRoot {
       } else if (harness.stage === 2 && store.procStats.mode === "expanded") {
         if (!harness.check(store.expandedProcessViewers === 2 && store.allCpuRows.length === 80 && store.allMemRows.length === 80, "complete shared roster")) return
         if (!harness.check(store.procStats.ioHidden === 20, "I/O restriction metadata")) return
+        var index = store.procMemberIndex
+        if (!harness.check(index && Object.keys(index).length === 80, "one bounded member index")) return
+        for (var n = 0; n < 20; n++) {
+          if (!harness.check(Model.processMembers(store.allCpuRows[n], index, "cpu").length === 1, "CPU members")) return
+          if (!harness.check(Model.processMembers(store.allMemRows[79 - n], index, "mem").length === 1, "memory members")) return
+        }
+        store.setViewer("monitor-a", { open: true, cpuTab: true })
+        if (!harness.check(store.procMemberIndex === index && store.expandedProcessViewers === 1, "remaining viewer keeps index")) return
         var before = store.cpuRows[0].history.length
         store.applyProcessSample(JSON.stringify({ ok: true, truncated: true, payload: "" }))
         if (!harness.check(store.cpuRows[0].history.length === before && store.procError.indexOf("coverage") >= 0, "oversized preserves readings")) return
-        store.setViewer("monitor-a", { open: true, cpuTab: true })
-        if (!harness.check(store.procExpandedWanted && store.expandedProcessViewers === 1, "one remaining expanded viewer")) return
+        if (!harness.check(store.procMemberIndex === null, "overflow releases member index")) return
+        store.applyProcessSample(JSON.stringify({ ok: true, payload: store.procSample }))
+        if (!harness.check(store.procMemberIndex !== null && store.procError === "", "fresh sample restores coverage")) return
         var first = Model.nameAndCollapse([{pid: 900, start: 1, comm: "identity-test", value: 1}], 1)
         store.withSpark("cpu", first)
         if (!harness.check(store.withSpark("cpu", first)[0].history.length === 2, "surviving member keeps spark")) return
@@ -94,9 +107,10 @@ ShellRoot {
       } else if (harness.stage === 3 && Date.now() - harness.changed > 450) {
         harness.report("one-viewer")
         store.clearViewer("monitor-b")
-        if (!harness.check(!store.procExpandedWanted && store.procSampleWanted, "last expanded viewer releases")) return
+        if (!harness.check(!store.procExpandedWanted && store.procSampleWanted && store.procMemberIndex === null, "last expanded viewer releases")) return
         harness.stage = 4
       } else if (harness.stage === 4 && store.procStats.mode === "compact") {
+        if (!harness.check(store.procMemberIndex === null, "compact mode keeps no index")) return
         harness.report("compact")
         store.clearViewer("monitor-a")
         if (!harness.check(!store.procSampleWanted && !store.procExpandedWanted, "last viewer cancels sampling")) return

@@ -54,14 +54,6 @@ Item {
   readonly property string hostLine: model && model.sysInfo ? Model.hostLine(model.sysInfo.host) : ""
   readonly property int coreCount: sample ? sample.cores : (sysCpu && sysCpu.threads ? sysCpu.threads : 1)
   readonly property bool loadHot: sample && sample.load[0] !== null && sample.load[0] > coreCount
-  readonly property string pressureText: {
-    var p = sample ? sample.psi : null
-    if (!p || p.cs10 === null) return ""
-    var bits = [Model.formatPct(p.cs10, 1) + " some"]
-    if (p.cf10 !== null) bits.push(Model.formatPct(p.cf10, 1) + " full")
-    return bits.join(" · ")
-  }
-
   // ---- rows --------------------------------------------------------------
   readonly property var rows: Model.formatProcessGroups(model ? model.cpuRows : [], "cpu")
   readonly property var expandedRows: !processRoster.expanded || !root.active ? [] : Model.formatProcessGroups(model ? model.allCpuRows : [], "cpu")
@@ -99,6 +91,8 @@ Item {
           }
 
           Components.GraphBlock {
+            pressureModel: root.model
+            pressureMetric: "c"
             width: parent.width
             title: "LOAD"
             finePoints: root.model ? root.model.cpuHistory : []
@@ -163,6 +157,8 @@ Item {
             active: root.active
             expandable: true
             expandedRows: root.expandedRows
+            memberMetric: "cpu"
+            memberIndex: root.model && root.model.procMemberIndex || null
             expandedReady: root.model && root.model.procStats ? root.model.procStats.mode === "expanded" : false
             scopeText: Model.processScope(root.model ? root.model.procStats : null, "cpu", expanded)
             width: parent.width
@@ -239,13 +235,6 @@ Item {
               visible: text !== ""
             }
             Components.StatRow { width: parent.width; wrapValue: true; label: "Maximum frequency"; value: root.sysCpu ? Model.formatMhz(root.sysCpu.maxMhz) : "--" }
-            Components.StatRow {
-              wrapValue: true
-              width: parent.width
-              visible: root.pressureText !== ""
-              label: "Pressure"
-              value: root.pressureText
-            }
             Text {
               width: parent.width
               wrapMode: Text.WordWrap

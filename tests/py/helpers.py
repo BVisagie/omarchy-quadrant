@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import importlib.util
 import os
+from pathlib import Path
+import shlex
+import shutil
 import sys
 import types
 
@@ -45,3 +48,20 @@ def fake_process(proc: str, pid: int, fds: dict[int, tuple[str, str]], **files: 
         write(os.path.join(base, "fdinfo", str(fd)), info)
     for name, text in files.items():
         write(os.path.join(base, name), text)
+
+def nvidia_fixture(root: Path, stub: Path):
+    """Private helper dispatch, even if a real /usr/bin/nvidia-smi exists."""
+    source = (Path(SCRIPTS) / "gpu-stats").read_text()
+    assignment = 'SMI=$(resolve_bin nvidia-smi) || fail "nvidia-smi not found"'
+    if source.count(assignment) != 1:
+        raise AssertionError("NVIDIA helper dispatch changed")
+    helper = root / "gpu-stats"
+    helper.write_text(source.replace(assignment, "SMI=" + shlex.quote(str(stub))))
+    helper.chmod(0o755)
+    for name in ("gpu-intel-paths.sh", "gpu-policy.sh", "gpu-nvidia.py"):
+        shutil.copy(Path(SCRIPTS) / name, root / name)
+    dev = root / "bus/pci/devices/0000:03:00.0"
+    (dev / "power").mkdir(parents=True)
+    (dev / "vendor").write_text("0x10de\n")
+    (dev / "class").write_text("0x030000\n")
+    return helper

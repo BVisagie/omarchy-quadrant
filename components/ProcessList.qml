@@ -13,7 +13,7 @@ import "../lib/index.mjs" as Model
 // hidden. The field also accepts no paste.
 Column {
   id: root
-  // No disclosures here; keep the details scan independent of live delegates.
+  // Keep the tab details scan independent of live process delegates.
   readonly property bool detailsLeaf: true
 
   property var panel: null
@@ -22,6 +22,12 @@ Column {
   property bool active: true
   property var rows: []
   property var expandedRows: []
+  property string memberMetric: ""
+  property var memberIndex: null
+  property var memberView: null
+  property var groupViewport: null
+  readonly property bool inspecting: memberView !== null
+  readonly property bool canInspect: expanded && expandedReady && memberIndex !== null && errorText === "" && !inspecting
   property bool expandable: false
   property bool expandedReady: false
   property bool expanded: false
@@ -38,6 +44,7 @@ Column {
   property string sortMode: "sticky"
   property int cursorIndex: -1
   property bool cursorActive: false
+  property bool pointerCursor: false
   property var selectedRow: null
   property bool pointerPrimed: false
   property point lastPointer: Qt.point(0, 0)
@@ -54,16 +61,62 @@ Column {
   readonly property var sourceRows: expanded ? (expandedReady ? expandedRows : []) : rows
   readonly property string effectiveSort: expanded && sortMode === "sticky" ? "value" : sortMode
   readonly property var results: Model.filterProcessGroups(sourceRows, expanded ? query : "", nameForRow, displayLimit, effectiveSort)
-  readonly property var displayRows: results.rows
+  readonly property var displayRows: memberView ? memberView.rows : results.rows
 
   spacing: Commons.Style.spacing.xxs
 
+  // The list and cursor are shared. Save the group viewport separately so
+  // a pending layout or member anchor cannot overwrite it during navigation.
+  function openMembers(index) {
+    if (!active || !canInspect) return
+    var group = results.rows[index]
+    var members = Model.processMembers(group, memberIndex, memberMetric)
+    if (!members.length) return
+    leaveSearch()
+    groupViewport = pendingViewport || captureViewport()
+    pendingViewport = { y: 0, anchor: null, filterChanged: false, revealCursor: false }
+    clearCursor()
+    memberView = { group: group, rows: members }
+    selectRow(Math.max(0, members.findIndex(function (r) { return r.matched })))
+  }
+  function leaveMembers() {
+    if (!memberView) return
+    var group = memberView.group
+    clearCursor()
+    pendingViewport = groupViewport
+    groupViewport = null
+    memberView = null
+    if (!active || !expanded || errorText !== "") return
+    var index = results.rows.findIndex(function (r) { return Model.sameProcessSelection(group, r) })
+    if (index >= 0) selectRow(index, false)
+  }
+  function refreshMembers() {
+    if (!memberView) return
+    var previous = memberView.group
+    var group = results.rows.find(function (r) { return r.groupKey === previous.groupKey })
+    // A rank change can push a live group below the presentation cap.
+    if (!group && results.limited) {
+      var candidate = sourceRows.find(function (r) { return r.groupKey === previous.groupKey })
+      if (candidate) group = Model.filterProcessGroups([candidate], query, nameForRow, 1).rows[0]
+    }
+    if (!Model.sameProcessSelection(previous, group) || (previous.known > 0 && group.known === 0)) {
+      leaveMembers()
+      return
+    }
+    var members = Model.processMembers(group, memberIndex, memberMetric)
+    if (!members.length) { leaveMembers(); return }
+    memberView = { group: group, rows: members }
+  }
+  onResultsChanged: refreshMembers()
+  onMemberIndexChanged: if (!memberIndex) leaveMembers()
   function cycleSort() {
+    if (inspecting) return
     sortMode = expanded ? (effectiveSort === "value" ? "name" : "value")
                        : sortMode === "sticky" ? "value" : sortMode === "value" ? "name" : "sticky"
   }
   function focusSearch() {
     if (!expandable) return
+    leaveMembers()
     expanded = true
     Qt.callLater(function () { if (searchLoader.item) searchLoader.item.forceActiveFocus(); ensureCursorVisible() })
   }
@@ -78,13 +131,23 @@ Column {
   }
   function suspendSearch() { if (searchLoader.item) searchLoader.item.focus = false }
   function reset() { expanded = false; query = ""; suspendSearch(); clearCursor() }
-  function clearCursor() { cursorActive = false; cursorIndex = -1; selectedRow = null }
-  function selectRow(index, reveal) {
+  function clearCursor() { cursorActive = false; pointerCursor = false; cursorIndex = -1; selectedRow = null }
+  function leavePointer() { pointerPrimed = false; if (pointerCursor) clearCursor() }
+  function pointerInRows() {
+    if (!rootHover.hovered || !list || list.height <= 0 || list.rowWidth <= 0) return false
+    var p = rootHover.point.position
+    return p.x >= list.x && p.x < list.x + list.rowWidth && p.y >= list.y && p.y < list.y + list.height
+  }
+  function syncPointerBounds() {
+    if (rootHover.hovered && !pointerInRows()) leavePointer()
+  }
+  function selectRow(index, reveal, fromPointer) {
     if (index < 0 || index >= displayRows.length || errorText !== "") { clearCursor(); return }
     if (panel && panel.currentActions && panel.currentActions.keyboardActive) panel.currentActions.leaveFocus()
     selectedRow = displayRows[index]
     cursorIndex = index
     cursorActive = true
+    pointerCursor = fromPointer === true
     if (reveal !== false) ensureCursorVisible()
   }
   function moveCursor(delta) {
@@ -96,7 +159,7 @@ Column {
   function reconcileCursor() {
     if (!cursorActive || !selectedRow) return
     for (var i = 0; i < displayRows.length; i++) {
-      if (Model.sameProcessSelection(selectedRow, displayRows[i])) { selectRow(i, false); return }
+      if (Model.sameProcessSelection(selectedRow, displayRows[i])) { selectRow(i, false, pointerCursor); return }
     }
     clearCursor()
   }
@@ -156,9 +219,20 @@ Column {
     pointerPrimed = true
     return moved
   }
-  onErrorTextChanged: if (errorText !== "") clearCursor()
-  onActiveChanged: if (!active) { suspendSearch(); clearCursor() }
-  onExpandedChanged: if (!expanded) { query = ""; leaveSearch() }
+  onErrorTextChanged: if (errorText !== "") { leaveMembers(); clearCursor() }
+  onActiveChanged: if (!active) { pointerPrimed = false; leaveMembers(); suspendSearch(); clearCursor() }
+  onVisibleChanged: if (!visible) leavePointer()
+  onExpandedChanged: if (!expanded) { leaveMembers(); query = ""; leaveSearch() }
+
+  // Track hover on the Column rather than ListView (Flickable reparents child
+  // handlers onto contentItem, where coordinates scroll with contentY). Row
+  // transitions stay steady, reordered/pooled delegates cannot strand a
+  // tooltip, and keyboard-owned cursors stay intact.
+  HoverHandler {
+    id: rootHover
+    onHoveredChanged: if (!hovered) root.leavePointer()
+    onPointChanged: root.syncPointerBounds()
+  }
 
   // The real Store shares its resolver across tabs and monitors. Standalone
   // views retain a lazy local fallback without a shell capability.
@@ -177,10 +251,12 @@ Column {
     Text {
       id: headerLabel
       textFormat: Text.PlainText
-      text: root.expanded ? "Processes" : root.title
+      text: root.inspecting ? "Process members" : root.expanded ? "Processes" : root.title
+      width: Math.max(0, parent.width - (expandButton.visible ? expandButton.width : 0))
+      elide: Text.ElideRight
       color: root.foreground
       font.family: root.fontFamily
-      font.pixelSize: Commons.Style.font.caption
+      font.pixelSize: Commons.Style.font.body
       font.bold: true
       anchors.left: parent.left
       anchors.verticalCenter: parent.verticalCenter
@@ -199,13 +275,56 @@ Column {
   }
 
   Row {
-    visible: root.expanded
+    visible: root.inspecting
+    width: root.width
+    spacing: Commons.Style.space(6)
+    Ui.Button {
+      id: backButton
+      objectName: "processBack"
+      text: "‹ Back"
+      Accessible.role: Accessible.Button
+      Accessible.name: "Back to process groups"
+      Accessible.onPressAction: clicked()
+      onClicked: root.leaveMembers()
+    }
+    Column {
+      width: Math.max(0, parent.width - backButton.width - parent.spacing)
+      Text {
+        textFormat: Text.PlainText
+        width: parent.width
+        text: root.memberView ? root.nameForRow(root.memberView.group) || root.memberView.group.comm : ""
+        color: root.foreground
+        font.family: root.fontFamily
+        font.pixelSize: Commons.Style.font.bodySmall
+        font.bold: true
+        elide: Text.ElideRight
+      }
+      Text {
+        objectName: "processSubtotal"
+        textFormat: Text.PlainText
+        width: parent.width
+        text: {
+          if (!root.memberView) return ""
+          var group = root.memberView.group
+          var secondary = root.memberMetric === "mem" ? " RSS" : group.secondaryValueText ? " · " + group.secondaryValueText : ""
+          return group.valueText + secondary + " · " + group.known + "/" + group.n + " measured"
+        }
+        color: root.foreground
+        font.family: root.fontFamily
+        font.pixelSize: Commons.Style.font.caption
+        wrapMode: Text.WordWrap
+      }
+    }
+  }
+
+  Row {
+    visible: root.expanded && !root.inspecting
     width: root.width
     spacing: Commons.Style.space(6)
     Loader {
       id: searchLoader
       width: parent.width - clearButton.width - parent.spacing
-      active: root.active && root.expanded && root.visible
+      active: root.active && root.expanded && root.visible && !root.inspecting
       sourceComponent: searchComponent
     }
     Ui.Button {
@@ -302,7 +421,9 @@ Column {
     Text {
       id: sortLabel
       textFormat: Text.PlainText
-      text: root.expanded ? root.results.matches + " matching groups · " + root.displayRows.length + " shown" : root.displayRows.length + " groups"
+      text: root.inspecting ? "Process · PID"
+            : root.expanded ? root.results.matches + " matching groups · " + root.displayRows.length + " shown"
+            : root.displayRows.length + " groups"
       color: root.dim
       font.family: root.fontFamily
       font.pixelSize: Commons.Style.font.caption
@@ -313,7 +434,8 @@ Column {
     Text {
       id: valueHeaderText
       textFormat: Text.PlainText
-      text: root.valueHeader + (root.effectiveSort === "sticky" ? " ↕" : root.effectiveSort === "value" ? " ↓" : " A–Z")
+      text: root.inspecting ? (root.memberMetric === "mem" ? "RSS" : root.valueHeader) + " ↓"
+            : root.valueHeader + (root.effectiveSort === "sticky" ? " ↕" : root.effectiveSort === "value" ? " ↓" : " A–Z")
       color: headerMouse.containsMouse ? root.foreground : root.dim
       font.family: root.fontFamily
       font.pixelSize: Commons.Style.font.caption
@@ -322,6 +444,7 @@ Column {
     }
     MouseArea {
       id: headerMouse
+      enabled: !root.inspecting
       anchors.fill: parent
       hoverEnabled: true
       cursorShape: Qt.PointingHandCursor
@@ -344,41 +467,68 @@ Column {
   ListView {
     id: list
     objectName: "processRows"
+    readonly property real rowWidth: Math.max(0, width - Commons.Style.space(8))
     width: root.width
     height: root.errorText !== "" ? 0 : Math.min(contentHeight, root.expanded ? Commons.Style.space(336) : root.displayRows.length * root.rowHeight)
+    onXChanged: root.syncPointerBounds()
+    onYChanged: root.syncPointerBounds()
+    onRowWidthChanged: root.syncPointerBounds()
+    onHeightChanged: root.syncPointerBounds()
     model: root.presentedRows
     clip: true
     reuseItems: true
     cacheBuffer: 0
     interactive: root.expanded && contentHeight > height
     boundsBehavior: Flickable.StopAtBounds
-    Controls.ScrollBar.vertical: Controls.ScrollBar { }
+    Controls.ScrollBar.vertical: Controls.ScrollBar {
+      id: scrollBar
+      onHoveredChanged: if (visible && hovered && size < 1) root.leavePointer()
+    }
 
     delegate: Ui.CursorSurface {
       id: delegateRoot
       required property var modelData
       required property int index
       readonly property bool isOther: modelData && modelData.pid === 0
-      readonly property var entry: isOther ? null : root.entryForRow(modelData)
+      readonly property bool isMember: modelData && modelData.matched !== undefined
+      readonly property bool disclosure: root.canInspect && !!modelData.members
+      readonly property var entry: isOther || isMember ? null : root.entryForRow(modelData)
       readonly property string displayName: isOther ? "Other traffic" : entry && entry.name ? String(entry.name) : String(modelData.comm || "")
       readonly property string memberText: {
         var r = modelData
+        if (isMember) return "PID " + r.pid + (r.matched ? " · matched" : "")
         if (r.matchedPids && r.matchedPids.length) return "PID " + r.matchedPids.slice(0, 3).join(", ") + (r.matchedPids.length > 3 ? "…" : "") + " matched"
         if (r.n > 1) return r.n + " processes · name group"
         return r.pid > 0 ? "PID " + r.pid : "Unattributed traffic"
       }
       readonly property string coverageText: modelData.known !== undefined && modelData.known < modelData.n
                                              ? " · " + modelData.known + "/" + modelData.n + " measured" : ""
-      width: list.width - Commons.Style.space(8)
+      width: list.rowWidth
       height: root.rowHeight
       hasCursor: root.cursorActive && root.cursorIndex === index
       foreground: root.foreground
       color: hasCursor ? fill : "transparent"
+      Accessible.role: disclosure ? Accessible.Button : Accessible.ListItem
+      Accessible.name: (disclosure ? "Show members of " : "") + displayName + " · " + memberText + coverageText
+                       + " · " + valueText.text + " " + secondary.text
+      Accessible.onPressAction: if (disclosure) root.openMembers(index)
+
+      Text {
+        id: chevron
+        textFormat: Text.PlainText
+        text: "›"
+        visible: delegateRoot.disclosure
+        color: root.foreground
+        font.family: root.fontFamily
+        font.pixelSize: Commons.Style.font.bodySmall
+        anchors.left: parent.left
+        anchors.verticalCenter: parent.verticalCenter
+      }
 
       Image {
         id: appIcon
         objectName: "processIcon_" + delegateRoot.index
-        readonly property string primarySource: delegateRoot.isOther ? Quickshell.iconPath("network-transmit-receive", true) : root.iconForRow(delegateRoot.modelData)
+        readonly property string primarySource: delegateRoot.isMember ? "" : delegateRoot.isOther ? Quickshell.iconPath("network-transmit-receive", true) : root.iconForRow(delegateRoot.modelData)
         readonly property int iconRevision: root.appResolver ? (root.appResolver.iconRevision || 0) : 0
         property bool loadFailed: false
         property bool retryUncached: false
@@ -388,12 +538,12 @@ Column {
         source: loadFailed ? Quickshell.iconPath("application-x-executable", true) : primarySource
         function showFallback() { if (status === Image.Error) loadFailed = true }
         onStatusChanged: if (status === Image.Error) Qt.callLater(showFallback)
-        width: Commons.Style.space(16)
+        width: delegateRoot.isMember ? 0 : Commons.Style.space(16)
         height: width
         sourceSize.width: width
         sourceSize.height: height
         anchors.left: parent.left
-        anchors.leftMargin: Commons.Style.space(4)
+        anchors.leftMargin: Commons.Style.space(4) + (chevron.visible ? chevron.width : 0)
         anchors.top: parent.top
         anchors.topMargin: Commons.Style.space(5)
         smooth: true
@@ -404,7 +554,7 @@ Column {
         text: delegateRoot.displayName
         color: root.foreground
         font.family: root.fontFamily
-        font.pixelSize: Commons.Style.font.body
+        font.pixelSize: Commons.Style.font.bodySmall
         elide: Text.ElideRight
         anchors.left: appIcon.right
         anchors.leftMargin: Commons.Style.space(6)
@@ -442,7 +592,8 @@ Column {
         id: memberLabel
         textFormat: Text.PlainText
         text: delegateRoot.memberText + delegateRoot.coverageText
-        color: root.dim
+        color: delegateRoot.modelData.matched ? Commons.Color.accent : root.dim
+        font.bold: !!delegateRoot.modelData.matched
         font.family: root.fontFamily
         font.pixelSize: Commons.Style.font.caption
         elide: Text.ElideRight
@@ -452,7 +603,7 @@ Column {
       }
       Sparkline {
         id: spark
-        visible: root.showSparkline && !delegateRoot.isOther
+        visible: root.showSparkline && !delegateRoot.isOther && !delegateRoot.isMember
         values: delegateRoot.modelData.history || []
         maxValue: root.sparklineMax
         color: Commons.Color.accent
@@ -479,15 +630,19 @@ Column {
       MouseArea {
         anchors.fill: parent
         hoverEnabled: true
-        acceptedButtons: Qt.NoButton
+        acceptedButtons: delegateRoot.disclosure ? Qt.LeftButton : Qt.NoButton
+        cursorShape: delegateRoot.disclosure ? Qt.PointingHandCursor : Qt.ArrowCursor
+        onClicked: root.openMembers(delegateRoot.index)
         // Scrolling/reordering under a stationary pointer must not steal
         // the keyboard's logical target. Select on deliberate movement.
         onPositionChanged: function (mouse) {
-          if (root.pointerMoved(delegateRoot, mouse)) root.selectRow(delegateRoot.index)
+          if (!(scrollBar.visible && scrollBar.hovered && scrollBar.size < 1) && root.pointerMoved(delegateRoot, mouse))
+            root.selectRow(delegateRoot.index, undefined, true)
         }
       }
       Ui.PanelToolTip {
-        visible: delegateRoot.hasCursor
+        objectName: "processToolTip"
+        visible: delegateRoot.hasCursor && (!delegateRoot.isMember || nameText.truncated || memberLabel.truncated)
         text: delegateRoot.displayName + " · " + delegateRoot.memberText + delegateRoot.coverageText
               + (delegateRoot.modelData.hint ? " · " + delegateRoot.modelData.hint : "")
         fontFamily: root.fontFamily
@@ -497,7 +652,7 @@ Column {
 
   Text {
     textFormat: Text.PlainText
-    visible: root.expanded && root.results.limited
+    visible: root.expanded && !root.inspecting && root.results.limited
     text: "Showing the first " + root.displayLimit + " matching groups. Refine the search to see others."
     color: root.dim
     font.family: root.fontFamily

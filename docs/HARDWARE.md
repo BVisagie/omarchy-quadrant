@@ -4,10 +4,44 @@
 
 The conditional **Hardware** tab lists temperature and fan channels, CPU
 package power, and individual batteries or peripherals. On machines with
-multiple GPUs, or a detected card without telemetry, it also lists each card
-and its PCI identity. Hardware has no bar segment or separate history store.
-An empty successful inventory leaves the tab hidden; a retained sensor pin or
-collection error keeps it reachable for diagnosis.
+multiple GPUs, a detected card without telemetry, or a power-capable dedicated
+AMD/NVIDIA GPU, it also stays accessible and starts with a live **Power
+overview** card. Hardware has no bar segment or separate history store.
+An empty successful inventory (with no power-capable dedicated GPU) leaves the
+tab hidden; a retained sensor pin or collection error keeps it reachable for
+diagnosis.
+
+## Power overview
+
+The live **Power overview** card appears above the detailed cards whenever at
+least one system battery, CPU package, active AMD APU fallback, or power-capable
+dedicated GPU is present. Sources measure overlapping domains and different
+intervals, so Quadrant never sums them into a single whole-machine wattage:
+
+- **Battery discharge / flows:** a single present discharging system battery
+  with usable watts (and untruncated inventory) leads as **Battery discharge**;
+  `voltage × current` readings are marked **estimated from voltage × current**.
+  Multiple batteries, charging/full/unknown states, missing wattage, or
+  truncated inventory appear as individual named flows with their status and no
+  headline total. Peripheral batteries (`scope=Device`) are excluded.
+- **CPU packages:** when inventory is untruncated and every discovered RAPL
+  package has a valid rate, Quadrant shows **CPU package** (or **CPU packages
+  total**); otherwise it lists each package with its status (waiting, permission
+  denied, or unavailable) plus the existing AMD **APU package** fallback when
+  active CPU-tab demand and a fresh matching integrated reading are present
+  (hidden as soon as the last CPU viewer closes). Individual per-package
+  wattage and diagnostics remain in **Power & cooling**.
+- **Dedicated GPU:** shows the selected AMD or NVIDIA card with model, source
+  (`AMD hwmon` or `nvidia-smi`), and collection status. Opening Hardware alone
+  never requests GPU telemetry; fresh watts are reused if another viewer (such
+  as the GPU bar segment or tab) already demands them. **Include GPU** requests
+  live watts for the current Hardware session only (AMD stream-only demand
+  without DRM process polling; NVIDIA `summary` mode without compute-process
+  rows) without enabling a bar segment or changing the GPU pin. Switching tabs,
+  opening settings, locking the screen, closing the panel, or changing the
+  selected GPU clears the opt-in automatically. **A**, `↑`/`↓`, and
+  `Enter`/`Space` navigate across **Include GPU** and **Graphics inventory**
+  with one shared cursor.
 
 ## Sensors and units
 
@@ -111,7 +145,9 @@ history, notifications, or another battery bar widget.
 Each present `power_supply` Battery gets its own rows for charge, full/design
 capacity, health, cycles, power, and reported status. System charge is prominent,
 with a neutral progress bar; peripheral charge uses compact rows. **Battery
-details** holds full identity, design capacity and power. Live updates preserve
+details** holds full identity, design capacity, and (for peripherals) power;
+system battery power appears in **Power overview** without duplication. Live
+updates preserve
 open detail sections. Scope distinguishes a
 peripheral (`scope=Device`) from a system battery; a missing scope defaults to
 system battery. No multi-device total is calculated. Health
@@ -125,6 +161,18 @@ charge alone. See the [power-supply ABI](https://docs.kernel.org/power/power_sup
 Before a battery sample arrives, its status says **Waiting for a reading…**.
 A sampled battery without charge reports **Charge unavailable**, followed by
 its status when present. A reported 0% remains a real charge reading.
+
+While Hardware is visible, each sample checks presence and identity and reads
+system batteries. For a peripheral, the shared Store reuses a successful
+charge reading for ten minutes. Missing charge retries after 30 seconds.
+**R** forces a fresh attempt on the next visible sample. If that attempt
+fails, the previous reading shows its age and expires on its original
+schedule. The helper checks deadlines against Linux boot time, including
+suspend, just before reading each peripheral. Removed devices leave the cache
+and new identities are read immediately. This cache survives closing Hardware
+in memory only, with no background battery polls. Hardware's **Include GPU**
+opt-in adds demand only to the selected GPU's stream/summary path and does not
+spawn vendor tools simply from viewing Hardware.
 
 The existing GPU selectors already choose a live card. **Graphics inventory**
 adds role and PCI identity across cards, including known-vendor devices that
@@ -150,8 +198,8 @@ walk hwmon or batteries; CPU with absent or unreadable package counters adds
 no hardware polls. Closing the last relevant viewer stops polling and clears
 rates/baselines. A helper already running can finish, but
 its result is discarded after a visibility, mode, or refresh generation change.
-Refresh and timer requests coalesce behind the active helper. Settings retains
-the underlying tab's viewer flag, consistent with other detail collectors.
+Refresh and timer requests coalesce behind the active helper. Settings and screen lock
+remove the affected panel from demand.
 
 Discovery caps at 128 sensors, 16 batteries, 16 packages, and 512 entries per
 directory. Reaching a bound produces a visible truncation note. Identity and

@@ -95,6 +95,7 @@ BarWidget {
     diskTab: panelOpenOn("disk"),
     netTab: panelOpenOn("net"),
     hardwareTab: panelOpenOn("hardware"),
+    gpuPower: panelOpenOn("hardware") && panelLoader.item.gpuPowerRequested === true,
     expandedProcesses: !locked && !!panelLoader.item && panelLoader.item.expandedProcesses === true,
     open: opened && !locked
   })
@@ -198,9 +199,10 @@ BarWidget {
   readonly property string cpuValueText: cpuPct ? Model.formatPct(cpuPct.nonIdle) : "--"
   readonly property string memValueText: memComp ? Model.formatPct(memComp.usedPct) : "--"
   readonly property string gpuValueText: {
-    if (store && store.gpu && store.gpu.vendor === "amd" && store.gpuCollectionText !== undefined) {
-      if (store.amdCollectionState === "sleeping") return "zz"
-      if (store.amdCollectionState !== "fresh") return "--"
+    if (gpu && store && store.gpuCollectionText !== undefined) {
+      var state = gpu.vendor === "nvidia" ? store.nvidiaCollectionState : gpu.vendor === "amd" ? store.amdCollectionState : "fresh"
+      if (state === "sleeping") return "zz"
+      if (state !== "fresh") return "--"
     }
     if (!gpuDisplay) return "--"
     return (gpuDisplay.estimated ? "~" : "") + Model.formatPct(gpuDisplay.pct)
@@ -212,7 +214,7 @@ BarWidget {
 
   // ---- per-segment tooltips ----------------------------------------------
   function readingTooltipFor(metric) {
-    if (!streamLive) return "Quadrant: sampler offline"
+    if (!streamLive && !(metric === "gpu" && gpu && gpu.vendor === "nvidia")) return "Quadrant: sampler offline"
     if (metric === "cpu") return Model.cpuBarTooltip(cpuPct)
     if (metric === "gpu") return (gpuDisplay ? "GPU " + Model.formatPct(gpuDisplay.pct) + (gpuDisplay.estimated ? " (frequency estimate)" : "") : "GPU --")
       + (store && store.gpuCollectionText ? " · " + store.gpuCollectionText : "")
@@ -229,7 +231,19 @@ BarWidget {
 
   function tooltipFor(metric) {
     var text = readingTooltipFor(metric)
-    if (!showTrends || !streamLive) return text
+    if (!streamLive) return text
+    var key = metric === "cpu" ? "c" : metric === "mem" ? "m" : metric === "disk" ? "i" : ""
+    var psi = store && store.sample ? store.sample.psi : null
+    if (key && psi) {
+      var some = Model.graphValue(psi, key + "s10")
+      var full = key === "c" ? null : Model.graphValue(psi, key + "f10")
+      if (some !== null || full !== null) {
+        text += "\n" + (key === "i" ? "System I/O waits" : "Waits") + " (10 s)"
+        if (some !== null) text += " · any task " + Model.formatPct(some, 1)
+        if (full !== null) text += " · all active tasks " + Model.formatPct(full, 1)
+      }
+    }
+    if (!showTrends) return text
     if (metric === "net") {
       var points = Model.barTrendPoints(historyFor("net"), "net")
       var ceiling = Model.graphAxis(points, ["rx", "tx"], { minimumMax: 1024 }).max
@@ -524,7 +538,8 @@ BarWidget {
         metric: cell.metric
         color: cell.metric === "net" ? cell.downColor : cell.valueColor
         secondaryColor: cell.upColor
-        gapSeconds: Model.graphGapSeconds(root.store ? root.store.barIntervalMs / 1000 : 1, false)
+        gapSeconds: Model.graphGapSeconds(root.store
+          ? (cell.metric === "gpu" && root.store.gpuIntervalMs || root.store.barIntervalMs) / 1000 : 1, false)
       }
     }
     Item {

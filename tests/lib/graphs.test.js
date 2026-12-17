@@ -82,3 +82,13 @@ test("hour summaries report the peak of 10 s means, independent of layout", () =
   assert.deepEqual(Model.graphStats(Model.graphWindow(buckets, 3600), ["a"]), { avg: 30, peak: 50 });
   assert.deepEqual(Model.graphStats(Model.graphWindow(buckets, 3600), ["b"]), { avg: 35, peak: 50 });
 });
+
+test("paired history aligns by timestamp with independent gaps and a common end", () => {
+  const activity = [{t: 1, r: 10}, {t: 4, r: 20}, {t: 5, r: 0}];
+  const waits = [{t: 4, is10: 0}, {t: 6, is10: 12}];
+  const rows = Model.pairedTimeline(activity, waits, 4);
+  assert.deepEqual(rows, [{t: 4, r: 20, is10: 0}, {t: 5, r: 0}, {t: 6, is10: 12}]);
+  assert.equal(Model.graphStats(rows, ["is10"]).avg, 6);
+  assert.equal(Model.graphValue(rows[2], "r"), null);
+  assert.equal(activity[1].is10, undefined);
+});

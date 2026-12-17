@@ -42,8 +42,8 @@ jobs:
         run: python3 -m pip install --quiet ruff==0.17.6
       - name: Lint python helpers
         run: |
-          ruff check --no-cache scripts/gpu-drm scripts/qproc.py scripts/helper-envelope.py scripts/panel-action.py scripts/hardware-info.py scripts/amd-runtime-power.py scripts/process-icons.py tests/py tests/bench-bar.py tests/qs/*.py
-          python3 -m py_compile scripts/gpu-drm scripts/qproc.py scripts/helper-envelope.py scripts/panel-action.py scripts/hardware-info.py scripts/amd-runtime-power.py scripts/process-icons.py tests/bench-bar.py tests/qs/*.py
+          ruff check --no-cache scripts/gpu-drm scripts/gpu-nvidia.py scripts/qproc.py scripts/helper-envelope.py scripts/panel-action.py scripts/hardware-info.py scripts/amd-runtime-power.py scripts/process-icons.py tests/py tests/bench-bar.py tests/qs/*.py
+          python3 -m py_compile scripts/gpu-drm scripts/gpu-nvidia.py scripts/qproc.py scripts/helper-envelope.py scripts/panel-action.py scripts/hardware-info.py scripts/amd-runtime-power.py scripts/process-icons.py tests/bench-bar.py tests/qs/*.py
       - name: Install locale sources and helper tools
         # test_locale.py compiles de_DE/tr_TR from these sources with
         # localedef; iproute2 backs process-net and system-info's ip probe.
@@ -105,7 +105,19 @@ jobs:
           ./scripts/process-sample 3 | jq -e '.ok == true and .metric == "procs" and (.payload | fromjson | .procs > 0)'
           sleep 1
           ./scripts/process-sample 3 --window 30 | jq -e '.ok == true and (.payload | fromjson | (.cpu | length) > 0)'
-          ./scripts/process-net eth0 | jq -e '.ok == true'
+          # AWS ubuntu-latest runners expose ens*/enX* rather than Azure's eth0.
+          iface=$(ip -o route show default 2>/dev/null | "$QUADRANT_AWK" '{for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit }}')
+          if [[ -z $iface ]]; then
+            for d in /sys/class/net/*; do
+              n=${d##*/}
+              [[ $n == lo || ! -r $d/statistics/rx_bytes || ! -r $d/statistics/tx_bytes ]] && continue
+              iface=$n
+              break
+            done
+          fi
+          test -n "$iface"
+          net_out=$(./scripts/process-net "$iface" || true)
+          printf '%s\n' "$net_out" | jq -e '.ok == true' || { printf 'process-net %s failed: %s\n' "$iface" "$net_out" >&2; exit 1; }
           ./scripts/gpu-stats list | jq -e '.ok == true'
           for mode in list power sample; do
             python3 scripts/hardware-info.py "$mode" | jq -e --arg mode "$mode" '.ok == true and .mode == $mode and (.sensors | type == "array")'
@@ -145,6 +157,8 @@ jobs:
         run: bash tests/qs-gpu-power.sh
       - name: GPU control startup, late history, sleep polling and cancellation
         run: bash tests/qs-gpu-review.sh
+      - name: NVIDIA serialized polling, runtime PM and acquisition history
+        run: bash tests/qs-nvidia.sh
       - name: Local copy/open actions (skips without quickshell and shell imports)
         run: bash tests/qs-actions-ui.sh
       - name: Hardware details and shared collector (skips without quickshell and shell imports)

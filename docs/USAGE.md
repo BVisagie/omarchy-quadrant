@@ -23,7 +23,9 @@
   the slot padding or icon-only fallback to toggle the panel on the
   last-used tab. **Right-click** opens btop on either target. **Scroll**
   over the slot to switch tabs while the panel is open. Hovering a segment
-  shows its tooltip.
+  shows its tooltip; when the sampler is live, CPU, Memory, and Drives tooltips
+  include a second line with 10-second system wait percentages (`any task` and,
+  for memory and I/O, `all active tasks`).
 - **GPU** is dedicated cards only; integrated graphics live on the CPU tab.
   When no dedicated card is detected, **Drives** substitutes at Drives' saved
   position (`diskFallbackWithoutGpu`), after Memory in the default order.
@@ -53,9 +55,11 @@ Tabs combine hardware identity, graphs, stats, and top processes. Hiding
 a bar segment leaves its panel tab available. The GPU tab appears only
 when a dedicated card is selected and available.
 **Hardware** appears when additional sensors, package counters, batteries,
-multiple GPUs, or unavailable cards are found. It lists per-device diagnostics;
-a missing saved sensor or collection error also keeps it accessible. See
-[Hardware diagnostics](HARDWARE.md) for pinning, units, and source limits.
+multiple GPUs, unavailable cards, or a power-capable dedicated AMD/NVIDIA GPU
+are found. It starts with a live **Power overview** above per-device
+diagnostics; a missing saved sensor or collection error also keeps it
+accessible. See [Hardware diagnostics](HARDWARE.md) for power-overview rules,
+pinning, units, and source limits.
 
 Tabs use equal slots and wrap on narrow panels. The **Show in bar** switch
 acts on the current tab, and its tooltip and accessible name say which
@@ -85,9 +89,9 @@ temperature range and any unavailable or critical reading counts visible.
 | `S` | settings view (gear in the header) |
 | `R` | re-read system, GPU, disk, sensor, package, and battery inventory and refresh the active tab |
 | `/` | open process search on CPU, Memory, or Drives |
-| `A` | select Network/Drives actions or Hardware GPU Details/Select; `↑`/`↓` choose and `Enter`/Space activate |
+| `A` | select Network/Drives actions or Hardware power **Include GPU** / GPU Details & Select; `↑`/`↓` choose and `Enter`/Space activate |
 | `D` | expand the current tab's visible detail sections, or collapse them when all are open |
-| `Esc` | leave action selection, clear a search query or leave its editor, then close settings or the panel |
+| `Esc` | leave action selection, leave process member inspection, clear a search query or leave its editor, then close settings or the panel |
 | `Tab` | keeps its Quattro meaning: switch to the adjacent bar panel |
 
 These shortcuts apply while a metric tab is visible. In settings, use the
@@ -105,10 +109,14 @@ running shell. The history-window choice also stays until changed; closing
 the panel closes the settings view and resets process search, expansion,
 and the cursor.
 
-In Hardware's graphics inventory, **Details** opens the current card's tab
-without changing automatic selection. **Select** saves a different card for
-the shared view; a dedicated-card selection also changes the GPU bar segment.
-See [Hardware diagnostics](HARDWARE.md#battery-and-gpu-scope).
+In Hardware's **Power overview**, **Include GPU** requests live dedicated GPU
+watts for the current Hardware session only (without enabling a bar segment or
+changing the GPU pin). Leaving Hardware, opening settings, locking the screen,
+closing the panel, or switching the selected GPU clears it automatically. In
+**Graphics inventory**, **Details** opens the current card's tab without
+changing automatic selection. **Select** saves a different card for the shared
+view; a dedicated-card selection also changes the GPU bar segment. See
+[Hardware diagnostics](HARDWARE.md#battery-and-gpu-scope).
 
 ## Copy addresses and open volumes
 
@@ -150,12 +158,16 @@ graph, or press uppercase `H` to switch every graph in that panel together.
 Choosing the already selected duration leaves it unchanged. Each monitor
 keeps its own choice for the session. Hovering a graph shows the readings at
 that point with its local timestamp in place of the summary above the plot.
-The reserved space keeps the graph steady and its curves visible. The summary
-names each series: the CPU stack total, memory usage, GPU busy and VRAM, drive read and write,
-or network down and up. In the hour view, **10 s means** identifies the
-buckets; peak means the highest bucket average, so short spikes can be
-lower than in the minute view. The time axis ends at the last sample's
-local clock time, including when collection has stopped.
+The reserved space keeps the graph steady and its curves visible. When Linux
+PSI is available, CPU, Memory, and Drives also display a compact aligned
+**System waits** plot (0–100%) below the activity chart with equal canvas width
+and a shared time endpoint. Hovering either plot reads both at the same
+timestamp within half the effective interval; missing fields stay blank and
+measured zeros stay visible. In the hour view, **10 s means** identifies the
+buckets (and wait plots show **10 s avg10 means**); peak means the highest
+bucket average, so short spikes can be lower than in the minute view. The time
+axis ends at the last sample's local clock time, including when collection has
+stopped.
 
 In **Settings → Panel graphs**, choose aligned GPU plots or mirrored
 Network/Drives plots independently. GPU plots share time and a 0–100% scale;
@@ -172,17 +184,24 @@ leave the 60 s window, including samples collected at the previous cadence.
 Memory's used value is total RAM minus the kernel's available estimate. Its
 composition shows a separate physical-RAM breakdown, with an application
 estimate after free RAM, cache, and kernel (unreclaimable slab). Used,
-available and pressure appear in **Memory usage**, with separate **RAM
-composition** and **Swap** groups.
-Pressure prints the actual PSI percentage, without a gauge ceiling.
+available, and the paired **MEMORY WAITS** legend/plot appear in **Memory
+usage**, with separate **RAM composition** and **Swap** groups.
+**Drives** shows **Mean read/write time** beside **Busy** and **Average
+outstanding I/O** under **I/O details**; its paired **SYSTEM I/O WAITS** plot
+stays visible even when a pinned drive is missing.
 **Memory accounting** expands the explanation; **Swap devices** appears when
 there are individual files or zram to show. Swap remains outside the
 physical-RAM breakdown.
 
 CPU, Memory, and Drives start with a compact top-consumer list. **Show all**
-opens a searchable roster; **Show less** returns to the compact list. Search
-matches the grouped name, desktop application name, or any member PID. A PID
-match identifies that member while keeping the entire group's totals.
+opens a searchable roster; **Show less** returns to the compact list. In **Show
+all**, click a group row or press `Enter` on the selected group to inspect its
+individual members (PID, short name, and metric) in the same list area while
+keeping the group subtotal visible; **Back** or `Esc` restores the group list,
+query, sort, and scroll position. Search matches the grouped name, desktop
+application name, or any member PID. A PID match identifies that member while
+keeping the entire group's totals, and highlights matching PIDs without hiding
+siblings inside the member view.
 The `×N` badge counts covered processes with the same normalized name; it does
 not establish application ownership or parent/child relationships. Compact
 counts cover only the candidates named in the scope note. Unreadable and
@@ -271,7 +290,7 @@ Click a screenshot to view it at full size. See
       <a href="screenshots/memory.png"><img src="screenshots/memory.png" alt="Memory usage and composition cards beside processes and swap" width="420"></a>
     </td>
     <td width="50%" valign="top">
-      <p><strong>Drives</strong><br>Disk selection, throughput, and mounts.</p>
+      <p><strong>Drives</strong><br>Disk selection, throughput, latency, system I/O waits, and mounts.</p>
       <a href="screenshots/drives.png"><img src="screenshots/drives.png" alt="Drives cards with an example NVMe SSD, throughput history, mounted-volume Open buttons, capacity bars, and machine-wide process I/O" width="420"></a>
     </td>
   </tr>
@@ -292,8 +311,9 @@ history, and TCP process attribution.
   <a href="screenshots/network.png"><img src="screenshots/network.png" alt="Network tab with a fixture Ethernet interface, traffic history, totals, and Copy buttons for MAC, IPv4 and IPv6 values in a light theme" width="540"></a>
 </p>
 
-**Hardware** — processor and device temperatures, batteries, package power,
-fans and GPU inventory. See [the diagnostic source limits](HARDWARE.md).
+**Hardware** — live power overview, processor and device temperatures,
+batteries, package power, fans and GPU inventory. See
+[the diagnostic source limits](HARDWARE.md).
 
 <p align="center">
   <a href="screenshots/hardware.png"><img src="screenshots/hardware.png" alt="Hardware diagnostics arranged into Processor, Other temperatures, Graphics inventory, Batteries, and Power and cooling cards" width="540"></a>

@@ -24,7 +24,6 @@ Item {
   readonly property string detailAge: model ? String(model.gpuDetailAge || "") : ""
   readonly property bool held: vendor === "amd" && model && model.amdCollectionState !== undefined && model.amdCollectionState !== "fresh"
   readonly property var display: model ? model.gpuDisplay : null
-  readonly property string nvidiaError: model ? model.nvidiaError : ""
   readonly property var gpuInfo: gpu
   readonly property var pal: Model.seriesPalette(String(Commons.Color.accent), String(Commons.Color.urgent), String(Commons.Color.foreground), String(Commons.Color.background))
 
@@ -93,14 +92,10 @@ Item {
     if (live.vramTotal === null || live.vramTotal === undefined) return Model.formatBytes(live.vramUsed)
     return Model.formatBytes(live.vramUsed) + " of " + Model.formatBytes(live.vramTotal)
   }
-  readonly property string tempText: {
-    if (!live || live.tempC === null || live.tempC === undefined) return "--"
-    var unit = model && model.cfg ? model.cfg.temperatureUnit : "celsius"
-    var t = Model.formatTemp(live.tempC, unit)
-    if (details && details.tempJunctionC !== null && details.tempJunctionC !== undefined)
-      t += " · " + Model.formatTemp(details.tempJunctionC, unit) + " junction" + (detailAge ? " (" + detailAge + ")" : "")
-    return t
-  }
+  readonly property bool hasJunctionTemp: !!(details && details.tempJunctionC !== null && details.tempJunctionC !== undefined)
+  readonly property string tempUnit: model && model.cfg && model.cfg.temperatureUnit ? String(model.cfg.temperatureUnit) : "celsius"
+  readonly property string tempText: !live || live.tempC === null || live.tempC === undefined ? "--" : Model.formatTemp(live.tempC, tempUnit)
+  readonly property string junctionTempText: hasJunctionTemp ? Model.formatTemp(details.tempJunctionC, tempUnit) : "--"
   readonly property string clockText: {
     if (!live) return "--"
     if (vendor === "intel") return Model.formatMhz(live.freqCurMhz) + " / " + Model.formatMhz(live.freqMaxMhz)
@@ -142,17 +137,6 @@ Item {
       onChanged: function (value) { if (root.model) root.model.selectGpu(value) }
     }
 
-    Text {
-      textFormat: Text.PlainText
-      visible: root.nvidiaError !== ""
-      text: root.nvidiaError
-      color: Commons.Color.urgent
-      font.family: Commons.Style.font.family
-      font.pixelSize: Commons.Style.font.caption
-      width: parent.width
-      wrapMode: Text.WordWrap
-    }
-
     Components.AdaptiveColumns {
       objectName: "resourceColumns"
       width: parent.width
@@ -175,7 +159,7 @@ Item {
             finePoints: root.model ? root.model.gpuHistory : []
             longPoints: root.model ? root.model.gpuLong : []
             longWindow: root.longWindow
-            sampleSeconds: root.model ? root.model.barIntervalMs / 1000 : 1
+            sampleSeconds: root.model ? (root.model.gpuIntervalMs || root.model.barIntervalMs) / 1000 : 1
             graphLayout: root.model && root.model.cfg ? root.model.cfg.gpuGraphLayout : "overlay"
             fixedMax: 100
             fields: {
@@ -221,7 +205,11 @@ Item {
             rows: root.rows
             valueHeader: root.vendor === "nvidia" ? "VRAM" : "GPU"
             showSparkline: false
-            emptyText: root.active ? "No process is using the GPU" : "Open this tab to sample processes"
+            emptyText: !root.active ? "Open this tab to sample processes"
+              : root.vendor !== "nvidia" ? "No process is using the GPU"
+              : root.model.nvidiaDetailReady ? "No NVIDIA compute processes"
+              : root.model.nvidiaCollectionState === "fresh" || root.model.nvidiaCollectionState === "waiting"
+                ? "Compute processes pending the next reading" : "Compute processes unavailable"
             errorText: ""
           }
 
@@ -241,8 +229,26 @@ Item {
           title: "Device"
           id: deviceDetails
           readonly property bool hasMemoryClock: !!(root.details && root.details.memoryClockSource !== undefined && root.details.memoryClockSource !== "")
+          readonly property string detailAgeText: {
+            if (!root.detailAge) return ""
+            var names = []
+            if (root.hasJunctionTemp) names.push("Junction")
+            if (hasMemoryClock) names.push("Memory clock")
+            if (!names.length) return ""
+            var label = names.length === 1 ? names[0] : names[0] + " & " + names[1].toLowerCase()
+            return label + " · " + root.detailAge
+          }
 
           Components.StatRow { width: parent.width; wrapValue: true; label: "Temperature"; value: root.tempText }
+
+          Components.StatRow {
+            objectName: "gpuJunctionTemp"
+            width: parent.width
+            wrapValue: true
+            visible: root.hasJunctionTemp
+            label: "Junction"
+            value: root.junctionTempText
+          }
 
           Components.StatRow { width: parent.width; wrapValue: true; label: "GPU power"; value: root.live ? Model.formatWatts(root.live.powerW) : "--"; visible: root.vendor !== "intel" }
 
@@ -258,7 +264,7 @@ Item {
             width: parent.width
             visible: deviceDetails.hasMemoryClock
             label: "Memory clock"
-            value: Model.formatGpuClock(root.details ? root.details.memoryClockMhz : null) + (root.detailAge ? " · " + root.detailAge : "")
+            value: Model.formatGpuClock(root.details ? root.details.memoryClockMhz : null)
           }
           Components.StatRow {
             wrapValue: true
@@ -276,6 +282,18 @@ Item {
               label: String(modelData.id || "")
               value: Model.formatPct(modelData.busy, 1)
             }
+          }
+
+          Text {
+            objectName: "gpuDetailAgeNote"
+            textFormat: Text.PlainText
+            visible: deviceDetails.detailAgeText !== ""
+            text: deviceDetails.detailAgeText
+            color: root.pal.dim
+            font.family: Commons.Style.font.family
+            font.pixelSize: Commons.Style.font.caption
+            width: parent.width
+            wrapMode: Text.Wrap
           }
 
           Components.Disclosure {

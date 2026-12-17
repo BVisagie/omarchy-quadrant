@@ -178,11 +178,6 @@ for h in /sys/class/hwmon/hwmon*; do
   esac
 done
 
-# PSI is optional: probe readability once, emit null when absent.
-psi_cpu_ok=0 psi_mem_ok=0
-[[ -r /proc/pressure/cpu ]] && psi_cpu_ok=1
-[[ -r /proc/pressure/memory ]] && psi_mem_ok=1
-
 # CPU frequency: mean of every cpufreq policy. cpu0 alone is often an
 # E-core or LP-E parked far below the package clock on hybrid Intel.
 declare -a CPU_FREQ_PATHS=()
@@ -302,18 +297,22 @@ read_meminfo() {
 }
 
 read_psi_file() {
-  # $1 path, $2 name of result array — some avg10/60/300, then full avg10/60/300
-  local path=$1
-  # shellcheck disable=SC2178
+  local path=$1 kind a10 a60 a300 _rest
+  # shellcheck disable=SC2178  # out is an array nameref
   local -n out=$2
-  local kind a10 a60 a300 _rest
-  out[0]=0; out[1]=0; out[2]=0; out[3]=0; out[4]=0; out[5]=0
-  while read -r kind a10 a60 a300 _rest; do
+  local pct='((0|[1-9][0-9]?)([.][0-9]+)?|100([.]0+)?)$'
+  out=(null null null null)
+  [[ -r $path ]] || return 0
+  while read -r kind a10 a60 a300 _rest || [[ -n $kind ]]; do
     case $kind in
-      some) out[0]=${a10#avg10=}; out[1]=${a60#avg60=}; out[2]=${a300#avg300=} ;;
-      full) out[3]=${a10#avg10=}; out[4]=${a60#avg60=}; out[5]=${a300#avg300=} ;;
+      some)
+        [[ $a10 =~ ^avg10=$pct ]] && out[0]=${a10#avg10=}
+        [[ $a60 =~ ^avg60=$pct ]] && out[1]=${a60#avg60=}
+        [[ $a300 =~ ^avg300=$pct ]] && out[2]=${a300#avg300=}
+        ;;
+      full) [[ $a10 =~ ^avg10=$pct ]] && out[3]=${a10#avg10=} ;;
     esac
-  done < "$path"
+  done 2>/dev/null < "$path" || true
 }
 
 read_vmstat() {
@@ -354,25 +353,24 @@ read_netdev() {
 }
 
 read_diskstats() {
-  # Rewrites global DISK_JSON with {"n","rd","rs","wr","ws","io"} fragments.
+  # The timing fields are cumulative milliseconds, including weighted I/O time.
   # Whole block devices only (/sys/block/<name>); drop loop/ram/zram/fd/nbd/sr.
-  local _maj _min name reads _m1 rsect _rt writes _m2 wsect _wt _infl io_ticks _rest en
+  local _maj _min name reads _m1 rsect rt writes _m2 wsect wt _infl io_ticks weighted _rest en
   local count=0
   DISK_JSON=""
-  while read -r _maj _min name reads _m1 rsect _rt writes _m2 wsect _wt _infl io_ticks _rest; do
+  while read -r _maj _min name reads _m1 rsect rt writes _m2 wsect wt _infl io_ticks weighted _rest; do
     [[ $name =~ ^[A-Za-z0-9._+-]+$ ]] || continue
     case $name in
       loop*|ram*|zram*|fd*|nbd*|sr*) continue ;;
     esac
     [[ -d /sys/block/$name ]] || continue
-    [[ $reads =~ ^[0-9]+$ ]] || reads=0
-    [[ $rsect =~ ^[0-9]+$ ]] || rsect=0
-    [[ $writes =~ ^[0-9]+$ ]] || writes=0
-    [[ $wsect =~ ^[0-9]+$ ]] || wsect=0
-    [[ $io_ticks =~ ^[0-9]+$ ]] || io_ticks=0
+    local counter
+    for counter in reads rsect writes wsect io_ticks rt wt weighted; do
+      [[ ${!counter} =~ ^(0|[1-9][0-9]*)$ ]] || printf -v "$counter" null
+    done
     esc_name "$name" en
     [[ -n $DISK_JSON ]] && DISK_JSON+=","
-    DISK_JSON+="{\"n\":\"$en\",\"rd\":$reads,\"rs\":$rsect,\"wr\":$writes,\"ws\":$wsect,\"io\":$io_ticks}"
+    DISK_JSON+="{\"n\":\"$en\",\"rd\":$reads,\"rs\":$rsect,\"wr\":$writes,\"ws\":$wsect,\"io\":$io_ticks,\"rt\":$rt,\"wt\":$wt,\"weighted\":$weighted}"
     count=$(( count + 1 ))
     if (( count >= 16 )); then break; fi
   done < /proc/diskstats
@@ -416,7 +414,12 @@ read_gpu_fields() {
     read_int_file "$gpu_temp_edge_f" te
     if [[ -n $te ]]; then te=$(( te / 1000 )); fi
     read_int_file "$gpu_power_f" pw
-    if [[ -n $pw ]]; then pw=$(( pw / 1000000 )); fi
+    # Literal decimal separator keeps the JSON locale independent and fork-free.
+    if [[ -n $pw && ${#pw} -le 16 ]]; then
+      printf -v pw '%d.%06d' "$(( 10#$pw / 1000000 ))" "$(( 10#$pw % 1000000 ))"
+    else
+      pw=""
+    fi
     if [[ -n $gpu_sclk_f ]]; then
       local line f
       while IFS= read -r line; do
@@ -509,28 +512,13 @@ emit() {
   snum_array vm 0 1
   [[ ${cpu[8]:-} =~ ^[0-9]+$ ]] || cpu[8]=1
 
-  local psi_json="null"
-  if (( psi_cpu_ok || psi_mem_ok )); then
-    local -a pc=(0 0 0 0 0 0) pm=(0 0 0 0 0 0)
-    local cs10=null cs60=null cs300=null cf10=null
-    local ms10=null ms60=null ms300=null mf10=null
-    local i
-    if (( psi_cpu_ok )); then
-      read_psi_file /proc/pressure/cpu pc
-      for i in 0 1 2 3; do
-        [[ ${pc[$i]} =~ ^[0-9.]+$ ]] || pc[i]=0
-      done
-      cs10=${pc[0]}; cs60=${pc[1]}; cs300=${pc[2]}; cf10=${pc[3]}
-    fi
-    if (( psi_mem_ok )); then
-      read_psi_file /proc/pressure/memory pm
-      for i in 0 1 2 3; do
-        [[ ${pm[$i]} =~ ^[0-9.]+$ ]] || pm[i]=0
-      done
-      ms10=${pm[0]}; ms60=${pm[1]}; ms300=${pm[2]}; mf10=${pm[3]}
-    fi
-    psi_json="{\"cs10\":$cs10,\"cs60\":$cs60,\"cs300\":$cs300,\"cf10\":$cf10,\"ms10\":$ms10,\"ms60\":$ms60,\"ms300\":$ms300,\"mf10\":$mf10}"
-  fi
+  local -a pc pm pi
+  read_psi_file /proc/pressure/cpu pc
+  read_psi_file /proc/pressure/memory pm
+  read_psi_file /proc/pressure/io pi
+  local psi_json
+  printf -v psi_json '{"cs10":%s,"cs60":%s,"cs300":%s,"ms10":%s,"ms60":%s,"ms300":%s,"mf10":%s,"is10":%s,"if10":%s}' \
+    "${pc[0]}" "${pc[1]}" "${pc[2]}" "${pm[@]}" "${pi[0]}" "${pi[3]}"
 
   local temp_json="null"
   if [[ -n $temp_file ]]; then

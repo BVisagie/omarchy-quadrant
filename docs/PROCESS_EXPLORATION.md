@@ -35,6 +35,37 @@ Keyboard and pointer behavior is described in [Usage](USAGE.md). Expansion
 and queries last for the panel session; closing resets them. Settings and
 other tabs suspend requests without changing process settings on disk.
 
+## Inspecting a group
+
+Choose **Show all** on CPU, Memory or Drives, then click a group row or
+press Enter on the selected group. From the search field, Down or Enter
+selects the first result. Press Enter again to inspect it. Up and Down move
+through the members. **Back** or Esc restores the group list, query, sort
+and scroll position. The group remains selected while its identity survives
+in the displayed results. Press / to return to search or A on Drives to focus
+mount actions. Tab still switches shell panels.
+
+The header shows the group subtotal and how many members contributed.
+Searching by PID highlights matches and selects the first matching member.
+All siblings stay visible. Rows show the PID and short kernel process name,
+which can differ from the group's application label. The largest reading
+comes first, with ties in ascending PID order and unknown readings last.
+
+- CPU shows each process's share of the whole machine.
+- Memory shows RSS, including shared pages in each process.
+- Drives shows read and write rates across all devices, ordered by their
+  sum. These rates cannot identify which drive a process used.
+
+Each panel inspects one group independently. The Store indexes the expanded
+sample once by PID and kernel start time. Opening a group looks up just
+its members and starts no helper. Command arguments stay out of member
+rows. A reused PID cannot inherit selection. If a member exits, surviving
+siblings remain visible. Losing the group, the matching PID identities or
+all previously measured coverage returns to results. Changing tabs, opening
+settings, choosing **Show less** or closing the panel also exits inspection.
+A failed or oversized sample, a compact sample or the last expanded viewer
+leaving discards the index.
+
 ## Application names and icons
 
 CPU, Memory and Drives groups retain up to eight distinct executable, script
@@ -112,6 +143,23 @@ runtime wrappers, and bounded hint propagation. A private late icon install
 updates an existing delegate without replacing its row or desktop inventory;
 the same test checks optional shell-callback bindings and absence of scans on
 process updates. All five resource tabs use the Store's shared resolver.
+
+Member tests exercise two panels inspecting different groups, staged Esc,
+mount actions, PID reuse with a surviving sibling, rapid rank changes,
+partial and lost I/O visibility, and a 601-member group in a narrow list.
+Wheel scrolling and repeated samples keep fewer than 25 delegates alive in
+that fixture. The lifecycle test checks that repeated lookups leave the
+shared helper launch count unchanged.
+
+To capture a synthetic member view, the renderer opens the first group
+matching the optional query. Substitute `cpu` or `disk` for `mem` to change
+the metric.
+
+```sh
+QUADRANT_RENDER_DOCUMENTATION=1 QUADRANT_RENDER_MEMBERS=1 \
+  QUADRANT_RENDER_QUERY=2300 QUADRANT_RENDER_FIT=1 \
+  bash tests/render.sh mem /tmp/quadrant-members.png
+```
 
 The current screenshot set renders all six resource tabs, settings, expanded
 Memory processes, and bar/graph comparisons with synthetic readings. Native

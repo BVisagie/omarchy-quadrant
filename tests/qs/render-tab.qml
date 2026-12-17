@@ -19,6 +19,7 @@ ShellRoot {
   property bool actionFixtureEnabled: Quickshell.env("QUADRANT_RENDER_ACTION_FIXTURE") === "1"
   property bool hardwareFixtureEnabled: Quickshell.env("QUADRANT_RENDER_HARDWARE_FIXTURE") === "1"
   property bool showHeader: Quickshell.env("QUADRANT_RENDER_HEADER") === "1" && tab !== "bar"
+  property bool showMembers: Quickshell.env("QUADRANT_RENDER_MEMBERS") === "1"
   property bool documentation: Quickshell.env("QUADRANT_RENDER_DOCUMENTATION") === "1"
   readonly property var renderOptions: ({
     gpuGraphLayout: Quickshell.env("QUADRANT_RENDER_GPU_LAYOUT") || "overlay",
@@ -29,7 +30,7 @@ ShellRoot {
   readonly property var renderStore: documentation ? documentationFixture : liveStore.item || documentationFixture
   readonly property var viewerState: ({ gpuSegment: tab === "bar", gpuTab: tab === "gpu", cpuTab: tab === "cpu",
     memTab: tab === "mem", diskTab: tab === "disk", netTab: tab === "net", hardwareTab: tab === "hardware" && !hardwareFixtureEnabled,
-    expandedProcesses: Quickshell.env("QUADRANT_RENDER_EXPANDED") === "1", open: true })
+    expandedProcesses: showMembers || Quickshell.env("QUADRANT_RENDER_EXPANDED") === "1", open: true })
 
   // Palette fixtures affect this throwaway process only; the installed theme
   // and user configuration are never changed.
@@ -167,8 +168,16 @@ ShellRoot {
       }
       Ui.PanelSeparator { visible: harness.showHeader; width: parent.width }
       Loader {
+        id: tabLoader
         onLoaded: {
-          if (item && item.processList && Quickshell.env("QUADRANT_RENDER_EXPANDED") === "1") {
+          if (item && harness.tab === "disk" && Quickshell.env("QUADRANT_RENDER_WAITS") === "1") {
+            function hover(child) {
+              if (child.objectName === "diskHistory") child.hoverFraction = 0.9
+              else for (var c of child.children) hover(c)
+            }
+            hover(item)
+          }
+          if (item && item.processList && harness.viewerState.expandedProcesses) {
             item.processList.expanded = true
             item.processList.query = Quickshell.env("QUADRANT_RENDER_QUERY")
           }
@@ -213,6 +222,11 @@ ShellRoot {
     onTriggered: {
       harness.applyPalette()
       win.color = Commons.Color.background
+      if (harness.showMembers) {
+        var roster = tabLoader.item ? tabLoader.item.processList : null
+        if (roster) roster.openMembers(0)
+        if (!roster || !roster.inspecting) { console.error("No process group available"); Qt.quit(); return }
+      }
       captureTimer.start()
     }
   }

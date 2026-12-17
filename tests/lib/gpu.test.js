@@ -374,3 +374,23 @@ test("rankGpuRows ranks by busy then memory before applying the limit", () => {
   assert.deepEqual(drm.map((r) => [r.comm, r.value, r.vram]), [["Hyprland", 5, 20], ["game", 4, 999]]);
   assert.deepEqual(Model.rankGpuRows(null, 3), []);
 });
+
+test("NVIDIA receipts distinguish a vendor attempt from a metadata-only check", () => {
+  const valid = { ok: true, vendor: "nvidia", state: "fresh", monoMs: 12000, quietMs: 11000, nextMs: 23000 };
+  assert.equal(Model.nvidiaReceipt(valid), valid);
+  const check = { ...valid, state: "cooldown", quietMs: 0, nextMs: 0 };
+  assert.equal(Model.nvidiaReceipt(check), check);
+  for (const patch of [{ monoMs: NaN }, { nextMs: 0 }, { quietMs: 60001 }, { quietMs: -1 }, { nextMs: 23001 },
+                        { vendor: "amd" }, { state: "cooldown" }, { monoMs: "12000" }])
+    assert.equal(Model.nvidiaReceipt({ ...valid, ...patch }), null);
+});
+
+test("NVIDIA held and live labels age from the acquisition and distinguish peer suppression", () => {
+  const reading = { acquiredMs: 1000, utilPct: 0, powerW: 0 };
+  const label = (state, pm = "active") => Model.nvidiaReadingLabel(state, pm, reading, 11000);
+  assert.equal(label("fresh"), "Live · last read 10s ago");
+  assert.match(label("fresh", "unavailable"), /runtime PM unavailable/);
+  assert.match(label("blocked"), /another NVIDIA GPU/);
+  for (const state of ["sleeping", "transitioning", "waiting", "stale", "failed", "timeout", "held", "invalid"])
+    assert.match(label(state), /last 0%, 0.0 W · last read 10s ago/);
+});

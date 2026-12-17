@@ -99,7 +99,7 @@ Item {
       text: root.detail
       color: root.dim
       font.family: root.fontFamily
-      font.pixelSize: Commons.Style.font.body
+      font.pixelSize: Commons.Style.font.bodySmall
       font.bold: true
       font.features: ({ "tnum": 1 })
       elide: Text.ElideRight

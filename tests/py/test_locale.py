@@ -9,13 +9,12 @@ compile the hostile locales into a private LOCPATH, so no root is needed.
 import json
 import os
 from pathlib import Path
-import shlex
 import shutil
 import subprocess
 import tempfile
 import unittest
 
-from .helpers import SCRIPTS
+from .helpers import SCRIPTS, nvidia_fixture
 
 LOCALES = ("de_DE", "tr_TR")
 REQUIRED = os.environ.get("QUADRANT_REQUIRE_LOCALE_TESTS") == "1"
@@ -147,17 +146,11 @@ class HostileLocale(unittest.TestCase):
         stub = self.tmp / "nvidia-smi"
         stub.write_text("#!/bin/sh\necho '0, NVIDIA Model, Laptop, 12, 1024, 8192, 50, 35, 1800, N/A'\n")
         stub.chmod(0o755)
-        source = (Path(SCRIPTS) / "gpu-stats").read_text()
-        assignment = 'SMI=$(resolve_bin nvidia-smi) || fail "nvidia-smi not found"'
-        self.assertEqual(source.count(assignment), 1)
-        helper = self.tmp / "gpu-stats"
-        helper.write_text(source.replace(assignment, "SMI=" + shlex.quote(str(stub)), 1))
-        helper.chmod(0o755)
-        for name in ("gpu-intel-paths.sh", "gpu-policy.sh"):
-            shutil.copy(Path(SCRIPTS) / name, self.tmp / name)
+        helper = nvidia_fixture(self.tmp, stub)
         for mode in MODES:
             with self.subTest(mode=mode):
-                data = json.loads(self.run_helper(mode, [helper, "sample", "nvidia", "0000:03:00.0"]))
+                data = json.loads(self.run_helper(mode, [helper, "sample", "nvidia", "0000:03:00.0", "summary"],
+                                                  QUADRANT_SYS_PATH=str(self.tmp)))
                 self.assertTrue(data["ok"])
                 self.assertTimestamp(data["ts"])
 

@@ -84,7 +84,7 @@ Item {
       text: root.gpuTitle
       color: root.foreground
       font.family: root.fontFamily
-      font.pixelSize: Commons.Style.font.body
+      font.pixelSize: Commons.Style.font.bodySmall
       font.bold: true
       width: parent.width
       wrapMode: Text.Wrap

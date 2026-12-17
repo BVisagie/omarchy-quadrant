@@ -21,6 +21,10 @@ attributes. Permission-denied counters remain unavailable; the helper never
 changes access, enables capping, writes fan controls, or manages GPU runtime
 power. GPU-owned hwmon input files are left to the existing GPU collectors.
 Metadata inventory includes detected cards without making them live targets.
+Before each `nvidia-smi` invocation, `gpu-nvidia.py` runs a bounded, read-only
+scan of `/sys/bus/pci/devices` (at most 1024 entries) for NVIDIA display/3D
+devices (`0x03*`) and reads their `power/` metadata (64-byte attribute cap); it
+never writes runtime PM controls.
 
 Settings are written through Omarchy's `shell.json` writer. A compatibility
 path can call `omarchy bar set --json` when the in-process writer is not
@@ -42,7 +46,7 @@ They do not mount volumes or request additional permissions.
 
 | Data | Location and contents | Lifetime |
 | --- | --- | --- |
-| Graph history | `$XDG_STATE_HOME/dev.bvisagie.quadrant/history.json`, defaulting to `~/.local/state/dev.bvisagie.quadrant/history.json`; numeric time buckets and GPU/interface/disk tags (PCI hardware fingerprint or disk by-id name, which can contain a serial number) | Saved every 30 s and on store destruction; remains after uninstall |
+| Graph history | `$XDG_STATE_HOME/dev.bvisagie.quadrant/history.json`, defaulting to `~/.local/state/dev.bvisagie.quadrant/history.json`; numeric time buckets (including the additive, untagged `pressure` series) and GPU/interface/disk tags (PCI hardware fingerprint or disk by-id name, which can contain a serial number) | Saved every 30 s and on store destruction; remains after uninstall |
 | Process counter cache | `$XDG_RUNTIME_DIR/quadrant-procs.json`; timestamps and CPU/I/O counters keyed by PID and start time, without names or command lines | Used for interval rates; not removed on plugin exit |
 | Process cache fallback | `~/.cache/quadrant-procs.json` if the process helper runs without `$XDG_RUNTIME_DIR` | Remains until deleted; the streaming sampler itself requires `$XDG_RUNTIME_DIR` |
 | Tick FIFO | `$XDG_RUNTIME_DIR/quadrant-stream.<pid>.<random>/tick.fifo` | Removed on normal exit; abandoned directories are swept on next sampler start |
@@ -60,8 +64,11 @@ write shared counters without the lock.
 
 Sensor IDs hash device path, driver, channel, and available NVMe serial;
 the raw serial is not stored in that setting. Battery identities also hash
-available serials. Diagnostic snapshots and package baselines stay in memory,
-with no hardware history file. This does not alter existing disk history tags,
+available serials. Diagnostic snapshots, package baselines, the peripheral
+battery skip cache, and NVIDIA boot-time cooldown deadlines stay strictly in
+memory, with no hardware history file. `hardware-info.py sample` accepts at
+most 16 validated `battery:<64-hex>@<start>@<end>` skip windows, never device
+paths. This does not alter existing disk history tags,
 which may contain a disk serial as documented above.
 
 After disabling or removing Quadrant, delete its history directory if you
@@ -81,8 +88,11 @@ memory candidates, `smaps_rollup`. The helper reads up to 4096 bytes of
 eligible rows while expanded CPU/Memory/Drives data is requested, to identify
 scripts and recognize applications such as Electron wrappers. A clipped command
 hint travels in the JSON sample to the naming logic; raw argument lists
-are not displayed or saved in the counter cache. Script basenames and
-recognized app labels may appear in the panel. Expanded memory uses RSS and
+are not displayed, copied into the per-sample member inspection index, or saved
+in the counter cache. The member index (keyed by PID and start time) holds only
+PID, start time, clipped short `comm`, and active numeric metrics, and is
+cleared on mode change, error, or last expanded viewer exit. Script basenames
+and recognized app labels may appear in the panel. Expanded memory uses RSS and
 does not read every `smaps_rollup`. Search and icons use the collected roster
 and local desktop-entry inventory. The search field exists only while the expanded
 process list is shown on the open panel's current tab; Qt's text input may

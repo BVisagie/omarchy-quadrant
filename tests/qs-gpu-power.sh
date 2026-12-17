@@ -12,7 +12,8 @@ cp -r components scripts lib "$work/tree/"
 cp tests/qs/gpu-power.qml "$work/tree/shell.qml"
 for card in card0 card1; do
   dev="$work/sys/class/drm/$card/device"
-  mkdir -p "$dev/power"
+  mkdir -p "$dev/power" "$dev/hwmon/hwmon0"
+  printf '4800000\n' > "$dev/hwmon/hwmon0/power1_average"
   printf 'active\n' > "$dev/power/runtime_status"
   printf 'auto\n' > "$dev/power/control"
   printf '5000\n' > "$dev/power/autosuspend_delay_ms"
@@ -27,7 +28,11 @@ mv "$work/tree/scripts/gpu-stats" "$work/tree/scripts/gpu-stats.real"
 cat > "$work/tree/scripts/gpu-stats" <<'SH'
 #!/usr/bin/env bash
 if [[ $1 == list ]]; then printf '{"ok":true,"gpus":[]}\n'
-else exec "${BASH_SOURCE[0]%/*}/gpu-stats.real" "$@"
+else
+  if [[ -s $QUADRANT_SYS_PATH/monitoring ]]; then
+    printf '%s\n' "$*" >> "$QUADRANT_SYS_PATH/vendor-requests"
+  fi
+  exec "${BASH_SOURCE[0]%/*}/gpu-stats.real" "$@"
 fi
 SH
 chmod +x "$work/tree/scripts/"{system-info,disk-info,gpu-stats}
@@ -41,5 +46,6 @@ if ! rg -q 'QGPUPOWER ok' "$work/log" || rg -i 'error|referenceerror|typeerror|b
   cat "$work/log"
   exit 1
 fi
+[[ -s $work/sys/monitoring && ! -s $work/sys/vendor-requests ]] || { echo "unexpected GPU helper during Hardware viewing"; exit 1; }
 rg 'QGPUPOWER' "$work/log"
 echo "qs-gpu-power: ok"

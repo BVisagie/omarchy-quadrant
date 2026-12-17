@@ -259,3 +259,56 @@ test("unusable counter state leaves memory usable and labels rates unavailable",
   assert.match(Model.processScope(sample, "cpu", true), /Rates unavailable/);
   assert.doesNotMatch(Model.processScope(sample, "cpu", true), /Measuring/);
 });
+
+test("one expanded identity index serves all metrics without exposing arguments", () => {
+  const sample = Model.parseProcessSample({ mode: "expanded", rows: [
+    { pid: 40, start: 5, comm: "python3", script: "job.py", cmd: "--secret", exe: "/bin/python", cpu: null, memory: 2048, read: null, write: null },
+    { pid: 31, start: 3, comm: "python3", script: "job.py", cpu: 0, memory: null, read: 10, write: 20, ioVisible: true },
+    { pid: 30, start: 7, comm: "python3", script: "job.py", cpu: 0, memory: 1024, read: 0, write: 0, ioVisible: true },
+    { pid: 12, start: 9, comm: "python3", script: "job.py", cpu: 7, core: 56, memory: 1024, read: 5, write: 50, ioVisible: true },
+    { pid: 90, start: 8, comm: "other", cpu: 2 },
+    { pid: 10, comm: "missing-start" }
+  ] });
+  assert.equal(Model.processMemberIndex(Model.parseProcessSample({})), null);
+  const index = Model.processMemberIndex(sample);
+  assert.equal(Object.keys(index).length, 5);
+  assert.doesNotMatch(JSON.stringify(index), /secret|job\.py|\/bin/);
+  const members = metric => {
+    const group = Model.filterProcessGroups(Model.processGroups(sample, metric), "31", {}, 256).rows[0];
+    const rows = Model.processMembers(group, index, metric);
+    assert.deepEqual(rows.filter(r => r.matched).map(r => r.pid), [31]);
+    assert.ok(rows.every(r => r.comm === "python3" && !("cmd" in r) && !("script" in r)));
+    assert.equal(rows.reduce((sum, r) => sum + (r.value ?? 0), 0), group.value);
+    return rows;
+  };
+  assert.deepEqual(members("cpu").map(r => [r.pid, r.valueText]),
+    [[12, "7.0%"], [30, "0.0%"], [31, "0.0%"], [40, "Measuring…"]]);
+  assert.deepEqual(members("mem").map(r => [r.pid, r.valueText, r.secondaryValueText]),
+    [[40, "2 MiB", "RSS"], [12, "1 MiB", "RSS"], [30, "1 MiB", "RSS"], [31, "Unavailable", "RSS"]]);
+  assert.deepEqual(members("io").map(r => [r.pid, r.valueText, r.secondaryValueText]),
+    [[12, "R 5 B/s", "W 50 B/s"], [31, "R 10 B/s", "W 20 B/s"], [30, "R 0 B/s", "W 0 B/s"], [40, "Restricted", ""]]);
+  sample.rateState = "unavailable";
+  assert.equal(members("cpu").at(-1).valueText, "Unavailable");
+  const old = Model.processGroups(sample, "cpu")[0];
+  sample.rows[0].start++;
+  assert.deepEqual(Model.processMembers(old, Model.processMemberIndex(sample), "cpu"), []);
+});
+
+test("member lookup after search touches only the selected group, including beyond the cap", () => {
+  const rows = Array.from({ length: 400 }, (_, i) => ({ pid: i + 1, start: i, comm: "job-" + i, cpu: 100 }));
+  for (let i = 0; i < 1000; i++) rows.push({ pid: 1000 + i, start: i, comm: "background", cpu: 0 });
+  const sample = Model.parseProcessSample({ mode: "expanded", rows });
+  const groups = Model.processGroups(sample, "cpu");
+  assert.equal(Model.filterProcessGroups(groups, "", {}, 256).rows.some(r => r.comm === "background"), false);
+  const result = Model.filterProcessGroups(groups, "1999", {}, 256).rows[0];
+  let reads = 0;
+  const index = new Proxy(Model.processMemberIndex(sample), {
+    get(target, key) { reads++; return target[key]; },
+    ownKeys() { assert.fail("member view must not scan the full roster"); }
+  });
+  const members = Model.processMembers(result, index, "cpu");
+  assert.equal(reads, 1000);
+  assert.equal(members.length, 1000);
+  assert.equal(members.at(-1).matched, true);
+  assert.equal(members[0].matched, false);
+});

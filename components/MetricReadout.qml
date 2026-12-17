@@ -25,7 +25,7 @@ Column {
     text: root.value
     color: root.valueColor
     font.family: Commons.Style.font.family
-    font.pixelSize: Commons.Style.font.title * 1.25
+    font.pixelSize: Commons.Style.font.heading
     font.bold: true
     font.features: ({ "tnum": 1 })
     width: parent.width

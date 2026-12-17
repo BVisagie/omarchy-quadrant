@@ -51,7 +51,7 @@ ShellRoot {
   function sample(base) {
     sequence++
     store.handleSample(JSON.stringify({
-      v: 1, ts: now + sequence, up: 1000,
+      v: 1, ts: now + sequence, up: 1000 + sequence,
       cpu: [100 + sequence * 10, 0, 20 + sequence, 500 + sequence * 10, 0, 0, 0, 0],
       mem: { tot: 1000, fre: 200, avl: 400, buf: 50, cac: 100, srec: 10, slab: 20, swtot: 0, swfre: 0 },
       net: [], disk: [

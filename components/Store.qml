@@ -179,6 +179,8 @@ Item {
   property var viewers: ({})
   property int gpuSegmentViewers: 0
   property int gpuTabViewers: 0
+  property int gpuPowerViewers: 0
+  property bool updatingViewers: false
   property int cpuTabViewers: 0
   property int memTabViewers: 0
   property int diskTabViewers: 0
@@ -201,7 +203,7 @@ Item {
   }
 
   function recomputeViewers() {
-    var seg = 0, gpuTab = 0, cpuTab = 0, memTab = 0, diskTab = 0, netTab = 0, hardwareTab = 0, open = 0, expanded = 0
+    var seg = 0, gpuTab = 0, gpuPower = 0, cpuTab = 0, memTab = 0, diskTab = 0, netTab = 0, hardwareTab = 0, open = 0, expanded = 0
     var total = 0, active = 0
     for (var k in viewers) {
       var v = viewers[k]
@@ -214,12 +216,17 @@ Item {
       if (v.open && v.memTab) memTab++
       if (v.open && v.diskTab) diskTab++
       if (v.netTab) netTab++
-      if (v.open && v.hardwareTab) hardwareTab++
+      if (v.open && v.hardwareTab) {
+        hardwareTab++
+        if (v.gpuPower) gpuPower++
+      }
       if (v.open) open++
       if (v.open && v.expandedProcesses && (v.cpuTab || v.memTab || v.diskTab)) expanded++
     }
+    updatingViewers = true
     gpuSegmentViewers = seg
     gpuTabViewers = gpuTab
+    gpuPowerViewers = gpuPower
     cpuTabViewers = cpuTab
     memTabViewers = memTab
     diskTabViewers = diskTab
@@ -228,6 +235,8 @@ Item {
     expandedProcessViewers = expanded
     openPanels = open
     idle = total > 0 && active === 0 && open === 0
+    updatingViewers = false
+    reconcileNvidia()
   }
 
   // Private, leased control is the common demand decision for all AMD readers.
@@ -241,12 +250,16 @@ Item {
   readonly property bool integratedControlWanted: !!(integratedGpu && integratedGpu.vendor === "amd"
     && !sameAmdDevice && cpuTabViewers > 0)
   onGpuControlNeededChanged: if (gpuStoreReady) ensureGpuControlDirectory()
-  onCpuTabViewersChanged: if (cpuTabViewers === 0) igpuProc.stop()
+  onCpuTabViewersChanged: if (cpuTabViewers === 0) {
+    igpuProc.stop()
+    integratedGpuCollectionState = "held"
+  }
   property int gpuControlGeneration: 1
   property string gpuControlLastSignature: ""
   property double gpuPolicyNowMs: 0
   property string gpuControlError: ""
-  readonly property bool amdDemand: gpuSegmentViewers > 0 || gpuTabViewers > 0
+  // Hardware needs stream watts only. Keep DRM process sampling separate.
+  readonly property bool amdDemand: gpuSegmentViewers > 0 || gpuTabViewers > 0 || gpuPowerViewers > 0
   readonly property bool sameAmdDevice: !!(gpu && integratedGpu && gpu.vendor === "amd"
     && integratedGpu.vendor === "amd" && gpu.deviceId === integratedGpu.deviceId && gpu.path === integratedGpu.path)
   readonly property string gpuControlSignature: Model.gpuControlSignature(gpu,
@@ -363,7 +376,9 @@ Item {
   property double integratedGpuAcquiredMs: 0
   property var gpuSourceSequences: ({})
   property double lastGpuHistoryMs: 0
-  readonly property string gpuCollectionText: gpu && gpu.vendor === "amd"
+  readonly property string gpuCollectionText: nvidiaSelected
+    ? Model.nvidiaReadingLabel(nvidiaCollectionState, nvidiaPm, nvidiaGpu, nvidiaNowMs)
+    : gpu && gpu.vendor === "amd"
     ? Model.gpuReadingLabel(amdCollectionState, amdPowerState,
         gpuLive ? gpuLive.acquiredMs : 0, gpuPolicyNowMs, Math.max(6000, (gpuTabViewers > 0 && discreteGpuLive ? panelIntervalMs : barIntervalMs) * 3))
         + (gpuControlError ? " · " + gpuControlError : "")
@@ -453,6 +468,7 @@ Item {
   property var ifaceRates: null
   property var cpuHistory: []
   property var memHistory: []
+  property var pressureHistory: []
   property var gpuHistory: []
   property var netHistory: []
   property var diskHistory: []
@@ -484,7 +500,6 @@ Item {
   property bool gpuListFailed: false
   property bool gpuTopologyReady: false
   property var nvidiaGpu: null
-  property string nvidiaError: ""
   property var discreteGpuLive: null
   property var discreteDrmPrev: null
   property var discreteDrmSnap: null
@@ -521,18 +536,13 @@ Item {
 
   readonly property bool discreteGpuAvailable: gpuTopologyReady && gpu !== null && gpuListFailed !== true
   readonly property bool nvidiaSelected: gpu !== null && gpu.vendor === "nvidia"
-  // nvidia-smi -i indexes NVIDIA devices, not /sys cards.
-  readonly property int nvidiaIndex: {
-    if (!nvidiaSelected) return 0
-    var idx = 0
-    for (var i = 0; i < discreteGpus.length; i++) {
-      if (discreteGpus[i].vendor !== "nvidia") continue
-      if (discreteGpus[i].card === gpu.card) return idx
-      idx++
-    }
-    return 0
+  // Legacy index zero is safe only when both DRM and PCI scans agree
+  // there is a single NVIDIA display device.
+  readonly property string nvidiaTarget: {
+    if (!nvidiaSelected) return ""
+    if (gpu.deviceId) return gpu.deviceId
+    return !gpu.slot && discreteGpus.filter(function (g) { return g.vendor === "nvidia" }).length === 1 ? "0" : ""
   }
-  readonly property string nvidiaTarget: nvidiaSelected && gpu.deviceId ? gpu.deviceId : String(nvidiaIndex)
   readonly property bool igpuSampleable: {
     if (!integratedGpu) return false
     var v = integratedGpu.vendor
@@ -563,7 +573,7 @@ Item {
   readonly property var gpuDisplay: {
     if (!gpu) return null
     if (gpu.vendor === "nvidia") {
-      if (nvidiaGpu && nvidiaGpu.utilPct !== null) return ({ pct: nvidiaGpu.utilPct, estimated: false })
+      if (gpuLive && gpuLive.utilPct !== null) return ({ pct: gpuLive.utilPct, estimated: false })
       return null
     }
     var g = gpu.vendor === "amd" ? gpuLive : sample ? sample.gpu : null
@@ -580,7 +590,7 @@ Item {
   // Live GPU object for VRAM: nvidia rows, else the DRM overlay, else the stream.
   readonly property var gpuLive: {
     if (!gpu) return null
-    if (gpu.vendor === "nvidia") return nvidiaGpu
+    if (gpu.vendor === "nvidia") return nvidiaCollectionState === "fresh" && nvidiaMode ? nvidiaGpu : null
     if (gpu.vendor === "amd") {
       var reading = amdStreamReading
       if (discreteGpuLive && (!reading || discreteGpuLive.acquiredMs > reading.acquiredMs)) reading = discreteGpuLive
@@ -649,7 +659,8 @@ Item {
     resetNetRows()
     if (netSampleWanted) pollNet()
   }
-  onEffectiveDiskChanged: diskRates = null
+  onDiskRuntimeKeyChanged: { diskRates = null; prevDiskTarget = "" }
+  onStreamLiveChanged: if (!streamLive) { prevDiskCounters = null; diskRates = null }
   onDiskIdentityChanged: {
     if (!diskIdentity) return
     if (diskSeriesIdentity !== diskIdentity) { diskHistory = []; diskLong = [] }
@@ -687,8 +698,13 @@ Item {
       cpuHistory = Model.pushTimedWindow(cpuHistory, cpuPoint, s.ts, 60, historyLimit)
       cpuLong = Model.pushBucket(adoptLoaded("cpu", ""), cpuPoint, s.ts, longBucketS, longWindowS)
     }
+    // System PSI remains independent of availability and device selection.
+    var psi = s.psi || {}
+    var pressure = { cs10: psi.cs10, ms10: psi.ms10, mf10: psi.mf10, is10: psi.is10, if10: psi.if10 }
+    pressureHistory = Model.pushTimedWindow(pressureHistory, pressure, s.ts, 60, historyLimit)
+    pressureLong = Model.pushBucket(adoptLoaded("pressure", ""), pressure, s.ts, longBucketS, longWindowS)
     if (comp) {
-      var memPoint = { u: comp.usedPct, p: s.psi ? s.psi.ms10 : null }
+      var memPoint = { u: comp.usedPct }
       memHistory = Model.pushTimedWindow(memHistory, memPoint, s.ts, 60, historyLimit)
       memLong = Model.pushBucket(adoptLoaded("mem", ""), memPoint, s.ts, longBucketS, longWindowS)
     }
@@ -697,11 +713,13 @@ Item {
       netHistory = Model.pushTimedWindow(netHistory, netPoint, s.ts, 60, historyLimit)
       netLong = Model.pushBucket(adoptLoaded("net", effectiveInterface), netPoint, s.ts, longBucketS, longWindowS)
     }
-    var dRates = Model.diskRates(prevDiskCounters, s.disk, dt)
+    var elapsed = prevSample && prevSample.uptimeS > 0 ? s.uptimeS - prevSample.uptimeS : 0
+    var continuous = elapsed > 0 && elapsed <= Model.graphGapSeconds(streamIntervalMs / 1000, false)
+    var dRates = Model.diskRates(prevDiskCounters, s.disk, continuous ? elapsed : 0)
     diskRateList = dRates
     var chosen = effectiveDisk
     var dr = null
-    if (prevDiskCounters && prevDiskTarget === diskRuntimeKey) {
+    if (prevDiskCounters && prevDiskTarget === diskRuntimeKey && prevDiskCounters.some(function (d) { return d.n === chosen })) {
       for (var d = 0; d < dRates.length; d++) {
         if (dRates[d].name === chosen) { dr = dRates[d]; break }
       }
@@ -724,14 +742,12 @@ Item {
     lastSampleAtMs = Date.now()
     streamError = ""
     if (gpu && gpu.vendor === "amd") acceptAmdStream(s.gpu, s.ts, s.uptimeS * 1000)
+    else if (nvidiaSelected) observeNvidiaTime(s.uptimeS * 1000)
     else recordGpuHistory(s.ts)
     historyDirty = true
   }
 
-  // When the on-demand GPU poll last returned a sample. The stream carries
-  // AMD busy itself; NVIDIA and DRM readings only count as fresh for a few
-  // cadences after their poll, so history gets a gap — not a flat line of
-  // the last cached value — once nobody is looking at the GPU.
+  // Only Intel still uses the stream clock for polled GPU history.
   property double gpuSampleAtMs: 0
   readonly property bool gpuStreamFresh: {
     var g = sample ? sample.gpu : null
@@ -741,7 +757,7 @@ Item {
 
   function recordGpuHistory(ts) {
     var disp = gpuDisplay
-    if (!disp || !gpu) return
+    if (!disp || !gpu || gpu.vendor !== "intel") return
     var fresh = gpuStreamFresh || (Date.now() - gpuSampleAtMs) <= Math.max(6000, panelIntervalMs * 3)
     if (!fresh) return
     var vramSource = gpuStreamFresh && sample.gpu && sample.gpu.vramTotal ? sample.gpu : gpuLive
@@ -866,6 +882,13 @@ Item {
       gpu = next
       return
     }
+    if (nvidiaSelected) {
+      holdNvidia("held")
+      invalidateNvidia()
+    }
+    nvidiaGpu = null
+    nvidiaPm = ""
+    nvidiaCollectionState = "waiting"
     gpu = next
     var tag = Model.gpuHistoryTag(next)
     if (tag) {
@@ -876,10 +899,8 @@ Item {
     discreteDrmPrev = null
     discreteDrmSnap = null
     gpuProcessRows = []
-    nvidiaApps = []
-    nvidiaGpu = null
+    clearNvidiaRows()
     gpuSampleAtMs = 0
-    nvidiaError = ""
     // A previous stream/poll result may still be in flight. Invalidate
     // only its GPU data; CPU, memory and network keep their baselines.
     if (sample && sample.gpu) {
@@ -941,6 +962,7 @@ Item {
         : "GPU detection returned invalid output")
       return
     }
+    if (nvidiaSelected) invalidateNvidia()
     rawGpus = Model.normalizeGpuList(data)
     rawDetectedGpus = Model.normalizeGpuInventory(data)
     gpuListFailed = false
@@ -964,7 +986,7 @@ Item {
   }
 
   function refreshGpuList() {
-    gpuListProc.run()
+    if (gpuListProc.run() && nvidiaSelected) invalidateNvidia()
   }
 
   function refreshHardware() {
@@ -977,6 +999,7 @@ Item {
 
   Components.Sampler {
     id: gpuListProc
+    onSettled: if (store.nvidiaPending) Qt.callLater(store.startNvidia)
     command: [store.gpuStatsScript, "list"]
     timeoutMs: 10000
     onResult: function (text) { store.applyGpuList(text) }
@@ -1064,6 +1087,8 @@ Item {
   // only visible Hardware details or CPU package watts request live reads.
   property var hardwareInventory: null
   property var hardwareReadings: null
+  property var peripheralCache: ({})
+  property bool refreshPeripherals: false
   property var packageReadings: []
   property var energyPrevious: null
   property bool hardwareReady: false
@@ -1073,7 +1098,7 @@ Item {
   readonly property bool hardwareAvailable: (hardwareInventory !== null && (hardwareInventory.sensors.length > 0
     || hardwareInventory.batteries.length > 0 || hardwareInventory.packages.length > 0))
     || detectedGpus.length > 1 || detectedGpus.some(function (g) { return g.telemetryAvailable === false })
-    || cfg.sensorId !== "" || hardwareError !== ""
+    || Model.gpuPowerCapable(gpu, integratedGpu) || cfg.sensorId !== "" || hardwareError !== ""
   // CPU shows a total only when every package can be read. Hardware retains
   // individual denied counters for diagnosis; R refreshes access hints.
   readonly property bool cpuPackagePowerAvailable: hardwareInventory !== null && hardwareInventory.packages.length > 0
@@ -1091,7 +1116,7 @@ Item {
     return String(hardwareGeneration) + (mode === "list" ? "" : ":" + String(hardwareDemandEpoch))
   }
   function startHardwareRequest() {
-    if (hardwareProc.running) return
+    if (hardwareProc.collecting) return
     if (hardwareInventoryPending) hardwareCommandMode = "list"
     else if (hardwareWanted && hardwarePollPending) hardwareCommandMode = hardwareDemandMode
     else return
@@ -1102,6 +1127,7 @@ Item {
   }
   function refreshHardwareDetails() {
     hardwareGeneration++
+    refreshPeripherals = true
     hardwareInventoryPending = true
     hardwarePollPending = hardwareWanted
     energyPrevious = null
@@ -1134,7 +1160,11 @@ Item {
       return
     }
     if (mode !== "power") {
+      var result = Model.reconcilePeripherals(peripheralCache, data)
+      peripheralCache = result.cache
+      if (mode === "sample") refreshPeripherals = false
       hardwareInventory = Model.hardwareInventory(data)
+      data.batteries = result.batteries
       hardwareInventoryError = ""
       hardwareReady = true
     }
@@ -1157,15 +1187,15 @@ Item {
     interval: store.panelIntervalMs
     running: store.hardwareWanted
     repeat: true
-    triggeredOnStart: true
     onTriggered: store.pollHardware()
   }
   Components.Sampler {
     id: hardwareProc
     objectName: "hardwareSampler"
-    command: ["python3", store.hardwareInfoScript, store.hardwareCommandMode]
+    command: ["python3", store.hardwareInfoScript, store.hardwareCommandMode].concat(
+      store.hardwareCommandMode === "sample" && !store.refreshPeripherals ? Model.peripheralSkips(store.peripheralCache) : [])
     context: store.hardwareContext(store.hardwareCommandMode)
-    onRunningChanged: if (!running) Qt.callLater(store.startHardwareRequest)
+    onSettled: Qt.callLater(store.startHardwareRequest)
     onResult: function (text) {
       var mode = activeCommand[2]
       if (activeContext === store.hardwareContext(mode)) store.applyHardwareData(text, mode)
@@ -1203,48 +1233,183 @@ Item {
   }
 
   // ---- NVIDIA (on demand) ----------------------------------------------
-  function applyNvidia(text) {
-    var data = Model.safeJson(text)
-    if (!data || data.ok !== true) {
-      nvidiaGpu = null
-      nvidiaError = (data && data.error) ? String(data.error) : "gpu-stats returned bad output"
+  // One pass per Store. Keep the driver deadline across every selection and
+  // viewer change, independently of the shorter-lived display generation.
+  readonly property string nvidiaMode: !nvidiaSelected ? "" : gpuTabViewers > 0 ? "detail"
+    : gpuSegmentViewers > 0 || gpuPowerViewers > 0 ? "summary" : ""
+  property string nvidiaRequestedMode: ""
+  property string nvidiaCollectionState: "held"
+  property string nvidiaPm: ""
+  property bool nvidiaDetailReady: false
+  property double nvidiaNextMs: 0
+  property double nvidiaNowMs: 0
+  property double nvidiaStampMs: 0
+  property bool nvidiaGuardPending: false
+  property int nvidiaGeneration: 0
+  property bool nvidiaBusy: false
+  property bool nvidiaPending: false
+  readonly property int gpuIntervalMs: nvidiaSelected
+    ? (nvidiaGpu ? nvidiaGpu.intervalMs : panelIntervalMs) : barIntervalMs
+
+  ElapsedTimer { id: nvidiaElapsed }
+  function observeNvidiaTime(ms) {
+    if (!(ms > 0) || !isFinite(ms) || ms < nvidiaStampMs) return
+    nvidiaStampMs = ms
+    nvidiaElapsed.restartMs()
+    nvidiaNowMs = Math.max(nvidiaNowMs, ms)
+    expireNvidia()
+  }
+  function expireNvidia() {
+    if (nvidiaCollectionState === "fresh" && nvidiaGpu
+        && nvidiaNowMs - nvidiaGpu.acquiredMs > Math.max(6000, 3 * nvidiaGpu.intervalMs))
+      holdNvidia("stale")
+  }
+  Timer {
+    interval: 1000
+    repeat: true
+    running: store.nvidiaSelected && !!store.nvidiaGpu && (!!store.nvidiaMode || store.hardwareTabViewers > 0)
+    onTriggered: {
+      store.nvidiaNowMs = Math.max(store.nvidiaNowMs, store.nvidiaStampMs + nvidiaElapsed.elapsedMs())
+      store.expireNvidia()
+    }
+  }
+
+  function clearNvidiaRows() {
+    nvidiaApps = []
+    nvidiaDetailReady = false
+  }
+  function holdNvidia(state) {
+    nvidiaCollectionState = state
+    clearNvidiaRows()
+    if (!nvidiaSelected) return
+    var ts = Date.now() / 1000
+    gpuHistory = Model.pushHistoryGap(gpuHistory, ts, 60, historyLimit)
+    gpuLong = Model.pushBucketGap(gpuLong, ts, longBucketS, longWindowS)
+    historyDirty = true
+  }
+  function invalidateNvidia() {
+    nvidiaGeneration++
+    if (nvidiaBusy && !nvidiaProc.intentionalStop) nvidiaProc.stop()
+    if (nvidiaMode) pollNvidia()
+  }
+  onNvidiaModeChanged: if (!updatingViewers) reconcileNvidia()
+  function reconcileNvidia() {
+    if (nvidiaRequestedMode === nvidiaMode) return
+    nvidiaRequestedMode = nvidiaMode
+    if (nvidiaMode !== "detail") clearNvidiaRows()
+    if (!nvidiaMode) holdNvidia("held")
+    else if (nvidiaCollectionState === "held") nvidiaCollectionState = "waiting"
+    invalidateNvidia()
+  }
+
+  function applyNvidia(data, interval) {
+    nvidiaPm = data.pm || ""
+    if (data.state === "cooldown") {
+      // A PM check neither refreshes a sample nor revives one after a gap.
+      if (nvidiaCollectionState !== "fresh" && nvidiaCollectionState !== "failed"
+          && nvidiaCollectionState !== "timeout" && nvidiaCollectionState !== "stale")
+        nvidiaCollectionState = "waiting"
       return
     }
+    if (data.state !== "fresh") { holdNvidia(data.state); return }
     var rows = Model.parseNvidiaCsv(data.payload, 8, data.memoryClock === true)
-    nvidiaGpu = rows.length > 0 ? rows[0] : null
-    nvidiaApps = Model.parseNvidiaApps(data.apps)
-    nvidiaError = ""
-    gpuSampleAtMs = Date.now()
+    if (rows.length !== 1 || !Number.isSafeInteger(data.acquiredMs) || data.acquiredMs <= 0
+        || data.acquiredMs > data.monoMs || !Number.isFinite(data.ts) || data.ts <= 0
+        || (nvidiaGpu && data.acquiredMs <= nvidiaGpu.acquiredMs)) {
+      holdNvidia("failed")
+      return
+    }
+    var reading = rows[0]
+    reading.acquiredMs = data.acquiredMs
+    reading.acquiredAt = data.ts
+    reading.intervalMs = interval + data.quietMs
+    if (nvidiaNowMs - reading.acquiredMs > Math.max(6000, 3 * reading.intervalMs)) {
+      holdNvidia("stale")
+      return
+    }
+    nvidiaGpu = reading
+    nvidiaCollectionState = "fresh"
+    nvidiaDetailReady = nvidiaMode === "detail" && typeof data.apps === "string"
+    nvidiaApps = nvidiaDetailReady ? Model.parseNvidiaApps(data.apps) : []
+    var point = { b: reading.utilPct, v: Model.gpuVramPct(reading) }
+    gpuHistory = Model.pushTimedWindow(gpuHistory, point, data.ts, 60, historyLimit)
+    gpuLong = Model.pushBucket(adoptLoaded("gpu", gpuSeriesIdentity, gpu.card), point, data.ts, longBucketS, longWindowS)
+    historyDirty = true
   }
 
+  // Coalesce tab-open, viewer, inventory and timer requests in one event
+  // turn. While busy, a changed generation will request the latest mode.
   function pollNvidia() {
-    nvidiaProc.run()
+    if (!nvidiaMode) return
+    nvidiaPending = true
+    Qt.callLater(startNvidia)
   }
-
+  function startNvidia() {
+    if (!nvidiaPending || !nvidiaMode || nvidiaBusy || gpuListProc.collecting) return
+    if (nvidiaGuardPending) { nvidiaUptime.reload(); return }
+    nvidiaPending = false
+    if (!nvidiaTarget) { holdNvidia("unresolved"); return }
+    nvidiaProc.reply = ""
+    nvidiaProc.failedPass = false
+    nvidiaProc.interval = panelIntervalMs
+    nvidiaBusy = nvidiaProc.run()
+  }
+  function finishNvidia() {
+    if (!nvidiaBusy || nvidiaProc.collecting) return
+    nvidiaBusy = false
+    var data = !nvidiaProc.failedPass ? Model.nvidiaReceipt(Model.safeJson(nvidiaProc.reply)) : null
+    if (data) {
+      observeNvidiaTime(data.monoMs)
+      nvidiaNextMs = Math.max(nvidiaNextMs, data.nextMs)
+    } else {
+      // No trustworthy attempt time. Start the maximum guard at termination,
+      // never at launch or a possibly pre-suspend stream observation.
+      nvidiaGuardPending = true
+    }
+    if (nvidiaMode && nvidiaProc.activeContext === String(nvidiaGeneration)) {
+      nvidiaPending = false
+      if (data) applyNvidia(data, nvidiaProc.interval)
+      else holdNvidia("failed")
+    }
+    if (nvidiaPending) Qt.callLater(startNvidia)
+  }
+  FileView {
+    id: nvidiaUptime
+    path: store.nvidiaGuardPending ? "/proc/uptime" : ""
+    printErrors: false
+    onLoaded: {
+      var ms = Math.round(Number(text().split(" ")[0]) * 1000)
+      if (!store.nvidiaGuardPending || !Number.isSafeInteger(ms) || ms <= 0) return
+      store.observeNvidiaTime(ms)
+      store.nvidiaNextMs = Math.max(store.nvidiaNextMs, ms + 60000)
+      store.nvidiaGuardPending = false
+      if (store.nvidiaPending) Qt.callLater(store.startNvidia)
+    }
+  }
   Timer {
-    id: nvidiaTimer
     interval: store.panelIntervalMs
     repeat: true
-    running: store.nvidiaSelected && (store.gpuSegmentViewers > 0 || store.gpuTabViewers > 0)
-    onRunningChanged: if (running) store.pollNvidia()
+    running: !!store.nvidiaMode
     onTriggered: store.pollNvidia()
   }
-
   Components.Sampler {
     id: nvidiaProc
-    context: Model.gpuRuntimeKey(store.gpu)
-    command: [store.gpuStatsScript, "sample", "nvidia", store.nvidiaTarget]
-    onResult: function (text) {
-      if (activeContext === Model.gpuRuntimeKey(store.gpu)) store.applyNvidia(text)
-    }
+    property string reply: ""
+    property bool failedPass: false
+    property int interval: 0
+    context: String(store.nvidiaGeneration)
+    command: [store.gpuStatsScript, "sample", "nvidia", store.nvidiaTarget, store.nvidiaMode, String(store.nvidiaNextMs)]
+    onResult: function (text) { reply = text }
     onFailed: function (message) {
-      if (activeContext !== Model.gpuRuntimeKey(store.gpu)) return
-      store.nvidiaGpu = null
-      if (store.nvidiaError === "") store.nvidiaError = "gpu-stats " + message
+      failedPass = true
+      if (running) stop()
     }
+    // Wait for both exit and stdout, including intentional stops. A timeout
+    // notification alone does not establish when the helper stopped.
+    onSettled: Qt.callLater(store.finishNvidia)
   }
 
-  // ---- DRM / sysfs polls (on demand) -----------------------------------
+  // ---- DRM helpers -----------------------------------------------------
   function applyDrmOverlay(data, which, live) {
     var prev = which === "igpu" ? igpuDrmPrev : discreteDrmPrev
     var snap = Model.parseDrmSnapshot(data && data.drm)
@@ -1282,6 +1447,11 @@ Item {
     if (data.vendor === "intel") live = Model.normalizeIntelGpu(Model.parseKeyValues(data.payload))
     else if (data.vendor === "amd") live = Model.normalizeAmdGpu(Model.parseKeyValues(data.payload))
     if (live) {
+      if (data.vendor === "amd") {
+        live.generation = data.generation
+        live.path = integratedGpu.path
+        live.acquiredMs = data.monoMs
+      }
       integratedGpuLive = applyDrmOverlay(data, "igpu", live)
       integratedGpuError = ""
       return
@@ -1357,6 +1527,8 @@ Item {
     if (!live) live = { kind: data.vendor || "" }
     live = applyDrmOverlay(data, "discrete", live)
     if (data.vendor === "amd" && data.state === "fresh") {
+      live.generation = data.generation
+      live.path = gpu.path
       live.acquiredAt = data.ts
       live.acquiredMs = data.monoMs
       discreteGpuLive = live
@@ -1448,6 +1620,7 @@ Item {
   property var allMemRows: []
   property var allIoRows: []
   property var procStats: null
+  property var procMemberIndex: null
   property string procError: ""
   readonly property bool procSampleWanted: openPanels > 0 && (cpuTabViewers > 0 || memTabViewers > 0 || diskTabViewers > 0)
   readonly property bool procExpandedWanted: expandedProcessViewers > 0
@@ -1462,7 +1635,11 @@ Item {
     procWarmupAvailable = procSampleWanted
     if (procSampleWanted) pollProcesses()
   }
-  onProcExpandedWantedChanged: if (procSampleWanted) pollProcesses()
+  onProcExpandedWantedChanged: {
+    if (!procExpandedWanted) procMemberIndex = null
+    if (procSampleWanted) pollProcesses()
+  }
+  onProcErrorChanged: if (procError !== "") procMemberIndex = null
 
   function applyProcessSample(text) {
     procLastFinishedMs = Date.now()
@@ -1489,6 +1666,9 @@ Item {
     }
     procSample = parsed
     if ((parsed.mode === "expanded") === procExpandedWanted) procRequestTimer.stop()
+    // Publish before the groups so each inspected list resolves the new
+    // identities against the same sample, even with multiple viewers.
+    procMemberIndex = procExpandedWanted ? Model.processMemberIndex(parsed) : null
     procStats = parsed
     var totalK = sample ? sample.mem.tot : 0
     allCpuRows = withSpark("cpu", Model.processGroups(parsed, "cpu", totalK))
@@ -1517,7 +1697,7 @@ Item {
   }
 
   function pollProcesses() {
-    if (!procSampleWanted || procSampler.running) return
+    if (!procSampleWanted || procSampler.collecting) return
     // Completion is after the helper's counter timestamp. Waiting from
     // here also covers process-launch jitter around the 400 ms boundary.
     var remaining = 400 - (Date.now() - Math.max(procLastStartedMs, procLastFinishedMs))
@@ -1559,12 +1739,7 @@ Item {
     id: procSampler
     timeoutMs: Math.max(6000, store.panelIntervalMs * 3)
     onResult: function (text) { store.applyProcessSample(text) }
-    onRunningChanged: {
-      // Stdio completion and process exit can arrive in either order. Test
-      // the current mode after both callbacks, rather than enqueueing a run
-      // based on the previous sample's mode.
-      if (!running) Qt.callLater(store.reconcileProcessMode)
-    }
+    onSettled: Qt.callLater(store.reconcileProcessMode)
     onFailed: function (message) {
       if (store.procError === "") store.procError = "process sampler " + message
     }
@@ -1656,6 +1831,7 @@ Item {
   property int saveIntervalMs: 30000
   property var cpuLong: []
   property var memLong: []
+  property var pressureLong: []
   property var gpuLong: []
   property var netLong: []
   property var diskLong: []
@@ -1675,7 +1851,7 @@ Item {
   // live array is returned unchanged.
   function adoptLoaded(series, tag, legacyName) {
     var live = series === "cpu" ? cpuLong : series === "mem" ? memLong
-             : series === "gpu" ? gpuLong : series === "net" ? netLong : diskLong
+             : series === "pressure" ? pressureLong : series === "gpu" ? gpuLong : series === "net" ? netLong : diskLong
     var loaded = loadedHistory
     if (!loaded || !loaded.series || !loaded.series[series]) return live
     // Do not consume device history while identity is still in flight.
@@ -1700,11 +1876,12 @@ Item {
     historyDirty = false
     cpuLong = adoptLoaded("cpu", "")
     memLong = adoptLoaded("mem", "")
+    pressureLong = adoptLoaded("pressure", "")
     netLong = adoptLoaded("net", effectiveInterface)
     if (gpu) gpuLong = adoptLoaded("gpu", gpuSeriesIdentity, gpu.card)
     if (effectiveDisk) diskLong = adoptLoaded("disk", diskIdentity, effectiveDisk)
     var payload = Model.historyFilePayload(
-      { cpu: cpuLong, mem: memLong, gpu: gpuLong, net: netLong, disk: diskLong },
+      { cpu: cpuLong, mem: memLong, pressure: pressureLong, gpu: gpuLong, net: netLong, disk: diskLong },
       { gpu: gpuSeriesIdentity, iface: effectiveInterface, disk: diskSeriesIdentity },
       Date.now() / 1000)
     // Stable, unresolved history can wait for an absent device. Never

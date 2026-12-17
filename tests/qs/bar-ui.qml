@@ -41,6 +41,7 @@ ShellRoot {
       shared.discreteGpuAvailable = true; shared.diskAvailable = true
       shared.gpu = { vendor: "intel" }; shared.streamLive = true
       shared.amdCollectionState = "fresh"; shared.gpuCollectionText = ""
+      shared.nvidiaCollectionState = "fresh"; shared.gpuIntervalMs = shared.barIntervalMs
       shared.applySettings({ segments: Model.BAR_SEGMENTS })
       shared.cpuPct = { nonIdle: 42 }; shared.memComp = { usedPct: 62 }
       shared.gpuDisplay = { pct: 38, estimated: false }; shared.diskRates = { utilPct: 18 }
@@ -129,6 +130,25 @@ ShellRoot {
       compare(store.openPanels, 1)
       verify(store.procSampleWanted && store.procExpandedWanted)
     }
+    function test_hardware_power_viewer_requires_visible_unlocked_hardware() {
+      var panel = findChild(first, "stubPanel")
+      panel.showTab("hardware")
+      verify(first.viewerState.hardwareTab && !first.viewerState.gpuPower)
+      panel.gpuPowerRequested = true
+      verify(shared.viewers[first.viewerId].gpuPower)
+      panel.settingsOpen = true
+      verify(!first.viewerState.gpuPower)
+      panel.settingsOpen = false
+      host.sessionLocked = true
+      verify(!first.viewerState.gpuPower)
+      host.sessionLocked = false
+      panel.currentTab = "cpu"
+      verify(!first.viewerState.gpuPower)
+      panel.currentTab = "hardware"
+      panel.close()
+      verify(!first.viewerState.gpuPower)
+      panel.gpuPowerRequested = false
+    }
     function test_hidden_bar_drops_gpu_segment_demand() {
       verify(first.viewerState.gpuSegment)
       host.barHidden = true
@@ -216,6 +236,34 @@ ShellRoot {
       wait(20)
       verify(!trend(first, "cpu") && !trend(second, "cpu"))
     }
+    function test_nvidia_visibility_and_reading_age() {
+      first.open()
+      var panel = findChild(first, "stubPanel")
+      panel.showTab("gpu")
+      verify(first.viewerState.gpuSegment && first.viewerState.gpuTab)
+      panel.settingsOpen = true
+      verify(first.viewerState.gpuSegment && !first.viewerState.gpuTab)
+      panel.settingsOpen = false
+      host.sessionLocked = true
+      verify(!first.viewerState.gpuSegment && !first.viewerState.gpuTab)
+      host.sessionLocked = false
+      shared.gpu = { vendor: "nvidia" }
+      shared.gpuIntervalMs = 13000
+      shared.persistSettings({ barStyle: "graph-text" })
+      wait(30)
+      compare(trend(first, "gpu").gapSeconds, Model.graphGapSeconds(13, false))
+      shared.gpuDisplay = { pct: 0, estimated: false }
+      compare(first.gpuValueText, "0%")
+      shared.nvidiaCollectionState = "sleeping"
+      shared.gpuDisplay = null
+      shared.gpuCollectionText = "Sleeping · last 0%, 0.0 W · last read 12s ago"
+      compare(first.gpuValueText, "zz")
+      verify(first.readingTooltipFor("gpu").indexOf(shared.gpuCollectionText) > 0)
+      for (var state of ["held", "blocked", "waiting", "transitioning", "stale", "failed"]) {
+        shared.nvidiaCollectionState = state
+        compare(first.gpuValueText, "--")
+      }
+    }
     function test_amd_sleep_held_and_zero_are_distinct() {
       shared.gpu = { vendor: "amd" }
       shared.gpuDisplay = { pct: 38, estimated: false }
@@ -274,7 +322,13 @@ ShellRoot {
       shared.netHistory = [{ t: 1000, rx: 10000, tx: 40000 }]
       wait(20)
       verify(trend(first, "net").axis.max >= 40000, "both directions set the shared ceiling")
+      shared.sample = { psi: { cs10: 0, ms10: 2.5, mf10: 1, is10: 12 } }
+      verify(first.tooltipFor("cpu").includes("any task 0.0%"))
+      verify(first.tooltipFor("mem").includes("all active tasks 1.0%"))
+      verify(first.tooltipFor("disk").includes("System I/O waits"))
       shared.streamLive = false
+      compare(first.tooltipFor("disk"), "Quadrant: sampler offline")
+      shared.sample = null
       compare(first.tooltipFor("net"), "Quadrant: sampler offline")
       verify(trend(first, "net").samples.length > 0, "offline state does not invent or clear history")
       shared.streamLive = true

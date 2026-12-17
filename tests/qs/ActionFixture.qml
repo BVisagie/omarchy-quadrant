@@ -30,6 +30,7 @@ QtObject {
   property var diskLong: []
   property var ioRows: []
   property var allIoRows: []
+  property var procMemberIndex: null
   property string procError: ""
   property var procStats: ({ mode: "expanded", dt: 1, ioReady: 2, ioVisible: 2, ioHidden: 0, cpu: [], mem: [], io: [], procs: 2 })
   property int polls: 0

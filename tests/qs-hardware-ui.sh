@@ -47,6 +47,10 @@ battery = root/'devices/platform/power_supply/BAT0'
 for name, value in [('type','Battery'), ('capacity',80), ('energy_full',50000000), ('energy_full_design',60000000), ('power_now',0)]:
     write(battery/name,value)
 alias(root/'class/power_supply/BAT0',battery)
+mouse = battery.parent/'mouse'
+for name, value in [('type','Battery'), ('scope','Device'), ('capacity',0)]:
+    write(mouse/name,value)
+alias(root/'class/power_supply/mouse',mouse)
 PY
 cat > "$work/tree/scripts/gpu-stats" <<'SH'
 #!/usr/bin/env bash

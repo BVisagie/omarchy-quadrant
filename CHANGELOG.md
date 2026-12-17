@@ -1,5 +1,76 @@
 # Changelog
 
+## 1.4.0 — 2026-12-17
+
+### Added
+
+- **Drive latency and queue depth**: **Drives** now reports **Mean read/write
+  time** (ms) beside Busy and **Average outstanding I/O** under **I/O details**,
+  derived from cumulative `/proc/diskstats` timing counters and elapsed boot
+  time with zero added stream forks.
+- **Pressure indicators and history**: CPU, Memory, and Drives tooltips append
+  10-second system wait percentages (`any task` and, for memory and I/O,
+  `all active tasks`). Each resource tab displays a compact aligned **System
+  waits** plot backed by an additive, untagged `pressure` series in `history.json`
+  with synchronized timestamp hover across both plots.
+- **Process group member inspection**: in **Show all** on CPU, Memory, and
+  Drives, click a group row or press `Enter` to inspect its individual PIDs,
+  short names, and metrics (machine CPU share, RSS, or cross-device read/write
+  rates) with PID-search highlights and full group subtotal. **Back** or `Esc`
+  restores query, selection, sort, and scroll position.
+- **NVIDIA power-aware polling**: serialized `gpu-nvidia.py` passes separate
+  summary queries (bar and Hardware power opt-in) from compute-process detail
+  queries (visible GPU tab only), inspect runtime PM metadata across all NVIDIA
+  display/3D PCI devices (including 32-bit PCI domains such as Intel VMD) before
+  each vendor call, enforce a bounded quiet
+  period derived from `autosuspend_delay_ms` (capped at 60 s) using Linux boot
+  time, and record GPU history only at actual acquisitions.
+- **Peripheral battery caching**: **Hardware** reuses successful `scope=Device`
+  battery charge readings for 10 minutes (retrying missing/failed reads after
+  30 seconds) using helper-verified boot-time expiry windows, kept strictly in
+  memory and invalidated on `R`.
+- **Hardware power overview**: a live **Power overview** card at the top of
+  **Hardware** shows battery discharge or individual flows, CPU RAPL package
+  watts (or an active AMD APU fallback when RAPL is incomplete), and the
+  selected dedicated AMD/NVIDIA GPU via a default-off, session-scoped
+  **Include GPU** toggle. Opening **Hardware** also works when only a
+  power-capable dedicated GPU is present.
+
+### Changed
+
+- AMD GPU stream readings preserve fractional wattage (`power1_average`) using
+  fork-free, locale-independent decimal formatting.
+- Removed the undefined system-wide CPU `full` pressure readout from the stream,
+  model, and UI (legacy `cf10` records are ignored). Replaced duplicate memory
+  pressure labels with the paired **System waits** legend.
+- Retired the unused `mem.p` field from newly written history buckets while
+  keeping older v1/v2 history files readable.
+- Normalized panel typography onto Omarchy's named font tokens (`heading` for
+  headline readouts, `body` bold for card titles, `bodySmall` for stat,
+  process, and action rows, and `caption` for notes, sub-headers, charts, and
+  inline controls).
+- Added optional muted secondary notes to stat rows (used for power overview
+  entries, sensor status lines, peripheral battery status, and swap paths or
+  algorithms) and top-aligned labels against wrapped multi-line values.
+- Split the GPU **Device** card's junction temperature into its own
+  **Junction** row and moved the separate detail-sensor freshness timestamp to
+  a single shared `last read` footer line naming only the visible detail-only
+  fields, instead of repeating it inline on **Temperature** and
+  **Memory clock**.
+
+### Fixed
+
+- Sparse 10-second history buckets now track transient per-field sample counts
+  so missing samples between valid readings do not skew means (e.g.
+  `[2, null, 8]` averages to `5`). Counts are stripped on save, and loaded
+  buckets are treated as closed on restart.
+- `Sampler` now waits for both process exit and stdout completion (`settled`)
+  before reporting serialized collectors idle, avoiding an early launch race
+  during concurrent `gpu-stats list` refreshes.
+- Hovering a process row no longer leaves its highlight and tooltip stuck after
+  moving the pointer away from the list, into the scrollbar, or when hiding the
+  tab (such as opening settings); keyboard-owned selection stays intact.
+
 ## 1.3.1 — 2026-12-14
 
 ### Fixed

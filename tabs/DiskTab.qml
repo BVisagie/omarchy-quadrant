@@ -147,6 +147,8 @@ Item {
           }
 
           Components.GraphBlock {
+            pressureModel: root.model
+            pressureMetric: "i"
             objectName: "diskHistory"
             width: parent.width
             title: "THROUGHPUT"
@@ -170,11 +172,24 @@ Item {
 
           Components.StatRow { width: parent.width; wrapValue: true; label: "Busy"; value: root.rates ? Model.formatPct(root.rates.utilPct) : "--" }
 
+          Components.StatRow {
+            width: parent.width; wrapValue: true
+            labelMaximumRatio: 0.7
+            label: "Mean read/write time"
+            value: root.rates && typeof root.rates.requestMs === "number" ? root.rates.requestMs.toFixed(2) + " ms" : "--"
+          }
+
           Components.StatRow { width: parent.width; wrapValue: true; label: "Temperature"; value: root.diskDetail || "--" }
 
           Components.Disclosure {
             width: parent.width
             title: "I/O details"
+            Components.StatRow {
+              width: parent.width; wrapValue: true
+              labelMaximumRatio: 0.7
+              label: "Average outstanding I/O"
+              value: root.rates && typeof root.rates.outstanding === "number" ? root.rates.outstanding.toFixed(2) : "--"
+            }
             Components.StatRow { width: parent.width; wrapValue: true; label: "IOPS r/w"; value: root.rates ? String(Math.round(root.rates.readIops)) + " / " + String(Math.round(root.rates.writeIops)) : "--" }
           }
         },
@@ -215,6 +230,8 @@ Item {
             active: root.active
             expandable: true
             expandedRows: root.expandedRows
+            memberMetric: "io"
+            memberIndex: root.model && root.model.procMemberIndex || null
             expandedReady: root.model && root.model.procStats ? root.model.procStats.mode === "expanded" : false
             scopeText: Model.processScope(root.model ? root.model.procStats : null, "io", expanded)
             width: parent.width

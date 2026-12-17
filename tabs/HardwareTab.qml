@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons as Commons
+import qs.Ui as Ui
 import "../lib/index.mjs" as Model
 import "../components" as Components
 
@@ -11,13 +12,43 @@ Item {
   property var panel: null
   property var model: null
   property var processList: null
-  property alias actionList: graphicsActions
-  readonly property bool active: panel && panel.opened && !panel.settingsOpen && panel.currentTab === "hardware"
+  property alias actionList: column
+  readonly property bool active: panel && panel.opened && !panel.settingsOpen && !panel.sessionLocked && panel.currentTab === "hardware"
   readonly property var info: model ? model.hardwareInventory : null
   readonly property var live: model ? model.hardwareReadings : null
   readonly property var sensorValues: Model.hardwareValues(live ? live.sensors : [])
   readonly property var batteryValues: Model.hardwareValues(live ? live.batteries : [])
   readonly property var powers: Model.hardwareValues(model && model.packageReadings ? model.packageReadings : [])
+  // Read every Store property inside the binding so QML tracks changes
+  // instead of only the object reference passed into the ES module.
+  readonly property var overview: panel && !active ? ({ rows: [], combinedPackages: false })
+    : Model.powerOverview(info, batteryValues, powers, model ? ({
+        gpu: model.gpu,
+        gpuLive: model.gpuLive,
+        discreteGpuLive: model.discreteGpuLive,
+        integratedGpu: model.integratedGpu,
+        integratedGpuLive: model.integratedGpuLive,
+        integratedGpuError: model.integratedGpuError,
+        integratedGpuCollectionState: model.integratedGpuCollectionState,
+        amdCollectionState: model.amdCollectionState,
+        nvidiaCollectionState: model.nvidiaCollectionState,
+        gpuCollectionText: model.gpuCollectionText,
+        gpuControlGeneration: model.gpuControlGeneration,
+        gpuPolicyNowMs: model.gpuPolicyNowMs,
+        gpuPowerViewers: model.gpuPowerViewers,
+        gpuSegmentViewers: model.gpuSegmentViewers,
+        gpuTabViewers: model.gpuTabViewers,
+        cpuTabViewers: model.cpuTabViewers,
+        barIntervalMs: model.barIntervalMs,
+        panelIntervalMs: model.panelIntervalMs
+      }) : ({}))
+  readonly property string powerGpuKey: model && Model.gpuPowerCapable(model.gpu, model.integratedGpu)
+    ? Model.gpuRuntimeKey(model.gpu) : ""
+  property bool gpuPowerRequested: false
+  onPowerGpuKeyChanged: {
+    gpuPowerRequested = false
+    column.powerFocus = false
+  }
   readonly property string unit: model && model.cfg ? (model.cfg.temperatureUnit || "celsius") : "celsius"
   readonly property string pin: model && model.cfg ? (model.cfg.sensorId || "") : ""
   readonly property var pinnedSensor: {
@@ -37,7 +68,10 @@ Item {
   readonly property var packageInventory: JSON.parse(packageInventoryKey)
   implicitWidth: 200
   implicitHeight: column.implicitHeight
-  onActiveChanged: if (active) refresh()
+  onActiveChanged: {
+    if (active) refresh()
+    else { gpuPowerRequested = false; column.leaveFocus() }
+  }
   function refresh() { if (active && model && typeof model.pollHardware === "function") model.pollHardware() }
 
   component Note: Text {
@@ -76,6 +110,34 @@ Item {
     width: root.width
     spacing: Commons.Style.space(12)
 
+    // One keyboard cursor spans the optional power action and GPU inventory.
+    property alias runner: graphicsActions.runner
+    property bool powerFocus: false
+    readonly property bool keyboardActive: powerFocus || graphicsActions.keyboardActive
+    function leaveFocus() { powerFocus = false; graphicsActions.leaveFocus() }
+    function focusPower() {
+      if (!includeGpu.visible) return
+      graphicsActions.leaveFocus()
+      powerFocus = true
+      if (root.panel && typeof root.panel.focusProcessKeys === "function") root.panel.focusProcessKeys()
+      if (root.panel && typeof root.panel.scrollActionItem === "function") root.panel.scrollActionItem(includeGpu)
+    }
+    function toggleFocus() {
+      if (keyboardActive) leaveFocus()
+      else if (includeGpu.visible) focusPower()
+      else if (graphicsActions.visible) graphicsActions.focusEntry(0)
+    }
+    function moveCursor(delta) {
+      if (powerFocus) {
+        if (delta > 0 && graphicsActions.visible) graphicsActions.focusEntry(0)
+      } else if (graphicsActions.selectedIndex === 0 && delta < 0 && includeGpu.visible) focusPower()
+      else graphicsActions.moveCursor(delta)
+    }
+    function activate() {
+      if (powerFocus) includeGpu.toggleRequest()
+      else graphicsActions.activate()
+    }
+
     Components.Hero {
       width: parent.width
       detailsTarget: root
@@ -95,9 +157,59 @@ Item {
     }
 
     Note {
-      visible: root.info && root.info.truncated
+      visible: !!(root.info && root.info.truncated)
       text: "Hardware inventory reached its limit; some channels or devices are omitted."
       color: Commons.Color.urgent
+    }
+
+    Components.SectionCard {
+      objectName: "powerOverview"
+      width: parent.width
+      title: "Power overview"
+      visible: root.overview.rows.length > 0
+
+      Repeater {
+        model: root.overview.rows
+        delegate: Components.StatRow {
+          id: powerRow
+          required property var modelData
+          width: parent.width
+          label: powerRow.modelData.label
+          labelMaximumRatio: 0.7
+          value: Model.formatWatts(powerRow.modelData.watts)
+          note: powerRow.modelData.note || ""
+          valueBold: true
+          wrapValue: true
+        }
+      }
+      Ui.Button {
+        id: includeGpu
+        objectName: "includeGpu"
+        visible: root.powerGpuKey !== ""
+        onVisibleChanged: if (!visible) column.powerFocus = false
+        width: Math.min(implicitWidth, parent.width)
+        text: root.gpuPowerRequested ? "Exclude GPU" : "Include GPU"
+        fontSize: Commons.Style.font.caption
+        bordered: true
+        focusable: true
+        hasCursor: column.powerFocus
+        tooltipText: "Request GPU watts while viewing Hardware · A for keyboard actions"
+        Accessible.role: Accessible.Button
+        Accessible.name: "Include GPU"
+        Accessible.checkable: true
+        Accessible.checked: root.gpuPowerRequested
+        Accessible.onPressAction: toggleRequest()
+        onClicked: toggleRequest()
+        function toggleRequest() {
+          if (!root.active || !visible) return
+          column.focusPower()
+          root.gpuPowerRequested = !root.gpuPowerRequested
+        }
+      }
+      Note {
+        visible: includeGpu.visible
+        text: column.powerFocus ? "↑/↓ choose · Enter activate · Esc return" : "A · keyboard actions"
+      }
     }
 
     Components.SectionCard {
@@ -163,7 +275,9 @@ Item {
             objectName: "hardwareGpuActions"
             width: parent.width
             panel: root.panel
+            coordinator: column
             context: "gpu-inventory"
+            onKeyboardActiveChanged: if (keyboardActive) column.powerFocus = false
             entries: Model.gpuOverviewEntries(root.model ? (root.model.detectedGpus || root.model.gpus) : [], root.model ? root.model.integratedGpus : [],
               root.model ? root.model.gpu : null, root.model ? root.model.integratedGpu : null)
             onRequested: function (entry) {
@@ -198,6 +312,7 @@ Item {
               readonly property var reading: root.batteryValues[modelData.id] || null
               readonly property bool peripheral: modelData.scope === "Device"
               readonly property string statusText: !reading ? "Waiting for a reading…"
+                : typeof reading.retainedAgeS === "number" ? "Refresh failed · last read " + reading.retainedAgeS + "s ago"
                 : [reading.chargePct === null ? "Charge unavailable" : "", reading.status].filter(Boolean).join(" · ")
               width: parent.width
               spacing: Commons.Style.space(8)
@@ -205,6 +320,7 @@ Item {
                 text: batteryRow.peripheral ? (batteryRow.modelData.model || batteryRow.modelData.name)
                   : "System battery · " + batteryRow.modelData.name
                 color: Commons.Color.foreground
+                font.pixelSize: Commons.Style.font.bodySmall
                 font.bold: true
               }
               Components.MetricReadout {
@@ -219,10 +335,7 @@ Item {
                 visible: batteryRow.peripheral
                 label: "Charge"
                 value: Model.formatPct(batteryRow.reading ? batteryRow.reading.chargePct : null)
-              }
-              Note {
-                visible: batteryRow.peripheral
-                text: batteryRow.statusText
+                note: batteryRow.statusText
               }
               Components.CompositionBar {
                 width: parent.width
@@ -239,7 +352,7 @@ Item {
                 Note { text: [batteryRow.modelData.model, batteryRow.modelData.name, batteryRow.peripheral ? "peripheral" : "system battery"].filter(Boolean).join(" · ") }
                 Note { visible: text !== ""; text: batteryRow.modelData.manufacturer }
                 Components.StatRow { wrapValue: true; width: parent.width; label: "Design capacity"; value: Model.batteryCapacity(batteryRow.reading, true) }
-                Components.StatRow { wrapValue: true; width: parent.width; label: "Power"; value: Model.batteryPower(batteryRow.reading) }
+                Components.StatRow { visible: batteryRow.peripheral; wrapValue: true; width: parent.width; label: "Power"; value: Model.batteryPower(batteryRow.reading) }
               }
             }
           }
@@ -254,25 +367,6 @@ Item {
           width: parent.width
           title: "Power & cooling"
           visible: root.fanGroups.length > 0 || !!(root.info && root.info.packages.length > 0)
-
-          Repeater {
-            model: root.packageInventory
-            delegate: Column {
-              id: packageRow
-              required property var modelData
-              readonly property var reading: root.powers[modelData.id] || null
-              width: parent.width
-              spacing: Commons.Style.space(4)
-              Components.StatRow {
-                width: parent.width
-                wrapValue: true
-                label: packageRow.modelData.label
-                value: Model.formatWatts(packageRow.reading ? packageRow.reading.watts : null)
-              }
-              // Always one caption, so "Measuring…" settling does not move the card.
-              Note { text: packageRow.reading && packageRow.reading.status ? packageRow.reading.status : packageRow.modelData.source }
-            }
-          }
 
           Repeater {
             model: root.fanGroups
@@ -293,7 +387,9 @@ Item {
               model: root.packageInventory
               delegate: Note {
                 required property var modelData
-                text: modelData.label + " · " + modelData.source
+                readonly property var reading: root.powers[modelData.id] || null
+                text: [modelData.label, modelData.source, reading && reading.status,
+                  root.overview.combinedPackages && reading ? Model.formatWatts(reading.watts) : ""].filter(Boolean).join(" · ")
               }
             }
             Note { text: "Each CPU package is reported once; core/uncore subdomains are excluded. Package totals can include integrated graphics." }

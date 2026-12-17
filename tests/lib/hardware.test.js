@@ -239,3 +239,108 @@ test("GPU memory clocks have a distinct source and never derive from core clocks
   assert.equal(rows[0].clockMhz, 1800); assert.equal(rows[0].memoryClockMhz, 7001);
   assert.equal(Model.parseNvidiaCsv("0, NVIDIA, 0, 0, 8192, 50, 5, 0, N/A\n", 8, true)[0].memoryClockMhz, null);
 });
+
+test("peripheral retries preserve the original expiry and prune replaced identities", () => {
+  const id = "battery:" + "a".repeat(64);
+  const replacement = "battery:" + "b".repeat(64);
+  const row = { id, scope: "Device", chargePct: 0, bootMs: 100, sampleState: "read" };
+  function reconcile(cache, battery, mode = "sample") {
+    return Model.reconcilePeripherals(cache, Model.parseHardware({ ...sample(0, 0), mode, batteries: [battery] }));
+  }
+  const first = reconcile({}, row);
+  assert.deepEqual(Model.peripheralSkips(first.cache), [id + "@100@600100"]);
+  const failed = reconcile(first.cache, { ...row, chargePct: null, bootMs: 590100, sampleState: "failed" });
+  assert.equal(failed.batteries[0].chargePct, 0);
+  assert.equal(failed.batteries[0].retainedAgeS, 590);
+  assert.deepEqual(Model.peripheralSkips(failed.cache), [id + "@590100@620100"]);
+  const skipped = { ...row, chargePct: null, sampleState: "skipped" };
+  const last = reconcile(failed.cache, { ...skipped, bootMs: 600099 });
+  assert.equal(last.batteries[0].retainedAgeS, 599);
+  assert.equal(reconcile(last.cache, { ...skipped, bootMs: 600100 }).batteries[0].chargePct, null);
+  assert.deepEqual(reconcile(last.cache, { ...row, id: replacement }, "list").cache, {});
+  assert.deepEqual(reconcile(last.cache, { ...row, scope: "System" }).cache, {});
+  assert.deepEqual(reconcile(last.cache, { ...row, id: "../mouse" }).cache, {});
+  assert.deepEqual(reconcile(first.cache, { ...skipped, bootMs: 99 }).cache, {});
+  assert.deepEqual(Model.peripheralSkips(first.cache), [id + "@100@600100"]);
+});
+
+test("only a single discharging system battery with usable watts leads the overview", () => {
+  const battery = { id: "BAT0", name: "BAT0", powerW: 0, status: "Discharging", powerEstimated: true };
+  const mouse = { ...battery, id: "mouse", name: "mouse", scope: "Device" };
+  function overview(batteries, truncated = false) {
+    return Model.powerOverview({ batteries, packages: [], truncated }, Model.hardwareValues(batteries), {}, {}).rows;
+  }
+  assert.deepEqual(overview([]), []);
+  assert.deepEqual(overview([mouse]), []);
+  const [discharge] = overview([mouse, battery]);
+  assert.equal(discharge.label, "Battery discharge");
+  assert.equal(discharge.watts, 0);
+  assert.match(discharge.note, /estimated/);
+  for (const status of ["Charging", "Not charging", "Full", "Unknown", ""]) {
+    const [row] = overview([{ ...battery, status }]);
+    assert.equal(row.label, "BAT0");
+    assert.ok(row.note.includes(status || "unknown"));
+  }
+  const both = overview([battery, { ...battery, name: "BAT1", id: "other", status: "Charging" }]);
+  assert.deepEqual(both.map(row => row.label), ["BAT0", "BAT1"]);
+  assert.match(both[0].note, /Discharging/);
+  assert.match(both[1].note, /Charging/);
+  assert.equal(overview([battery], true)[0].label, "BAT0");
+  for (const powerW of [null, -1, "123", NaN]) {
+    const [row] = overview([{ ...battery, powerW }]);
+    assert.equal(row.label, "BAT0");
+    assert.equal(row.watts, null);
+    assert.match(row.note, /unavailable/);
+  }
+  assert.match(Model.powerOverview({ batteries: [battery], packages: [] }, {}, {}, {}).rows[0].note, /Waiting/);
+});
+
+test("RAPL totals require every package and APU fallback requires a matching live CPU viewer", () => {
+  const packages = [0, 1].map(i => ({ id: "package-" + i, label: "Package " + i, source: "rapl:" + i, watts: i * 10 }));
+  const igpu = { vendor: "amd", path: "/igpu", card: "card0", role: "integrated" };
+  const live = { path: igpu.path, generation: 1, powerW: 4.8, acquiredMs: 2000 };
+  const cpu = { integratedGpu: igpu, integratedGpuLive: live, cpuTabViewers: 1, integratedGpuCollectionState: "fresh",
+    gpuControlGeneration: 1, gpuPolicyNowMs: 2100, panelIntervalMs: 2000 };
+  function overview(readings, extra = {}, truncated = false) {
+    return Model.powerOverview({ batteries: [], packages, truncated }, {}, Model.hardwareValues(readings), { ...cpu, ...extra });
+  }
+  assert.deepEqual(overview(packages).rows.map(r => [r.label, r.watts]), [["CPU packages total", 10]]);
+  assert.equal(overview(packages, {}, true).combinedPackages, false);
+  assert.equal(overview([{ ...packages[0], source: "new" }, packages[1]]).combinedPackages, false);
+  const partial = [packages[0], { ...packages[1], watts: null, status: "Permission denied" }];
+  const rows = overview(partial).rows;
+  assert.deepEqual(rows.map(r => [r.label, r.watts]), [["Package 0", 0], ["Package 1", null], ["APU package", 4.8]]);
+  assert.match(rows[1].note, /Permission denied/);
+  assert.match(rows[2].note, /AMD hwmon/);
+  for (const extra of [{ cpuTabViewers: 0 }, { gpuControlGeneration: 2 }, { gpuPolicyNowMs: 8001 },
+    { integratedGpuError: "failed" }, { integratedGpuCollectionState: "held" },
+    { integratedGpuLive: { ...live, path: "/other" } }, { integratedGpuLive: { ...live, powerW: null } }])
+    assert.equal(overview(partial, extra).rows.length, 2);
+  assert.deepEqual(Model.powerOverview(null, {}, {}, { ...cpu, gpu: igpu }).rows.map(r => r.label), ["APU package"]);
+});
+
+test("GPU watts follow active demand, vendor freshness and the selected device", () => {
+  const gpu = { vendor: "amd", path: "/dedicated", card: "card1", name: "Radeon RX" };
+  const live = { powerW: 4.8, acquiredMs: 1000, path: gpu.path, generation: 3 };
+  const state = { gpu, gpuLive: live, gpuControlGeneration: 3, gpuPolicyNowMs: 2000,
+    amdCollectionState: "fresh", gpuSegmentViewers: 1, barIntervalMs: 1000, gpuCollectionText: "Live · last read 1s ago" };
+  function row(extra) { return Model.powerOverview(null, {}, {}, { ...state, ...extra }).rows[0]; }
+  assert.equal(row().watts, 4.8);
+  assert.match(row().note, /Radeon RX · AMD hwmon · Live/);
+  assert.equal(row({ gpuSegmentViewers: 0 }).watts, null);
+  assert.equal(row({ gpuSegmentViewers: 0, gpuPowerViewers: 1 }).watts, 4.8);
+  assert.equal(row({ gpuPolicyNowMs: 7001 }).watts, null);
+  assert.equal(row({ gpu: { ...gpu, path: "/other" } }).watts, null);
+  assert.equal(row({ gpuLive: { ...live, generation: 2 } }).watts, null);
+  for (const extra of [{ vendor: "intel" }, { role: "integrated" }, { telemetryAvailable: false }])
+    assert.equal(row({ gpu: { ...gpu, ...extra } }), undefined);
+  const nvidia = { gpu: { ...gpu, vendor: "nvidia", name: "RTX" }, gpuLive: { powerW: 0 },
+    nvidiaCollectionState: "fresh", gpuCollectionText: "Live · last read 10s ago" };
+  assert.equal(row(nvidia).watts, 0);
+  assert.match(row(nvidia).note, /RTX · nvidia-smi · Live · last read 10s ago/);
+  assert.match(row({ ...nvidia, gpuLive: {} }).note, /power unavailable/);
+  for (const state of ["sleeping", "held", "failed", "transitioning", "waiting", "stale"]) {
+    assert.equal(row({ ...nvidia, nvidiaCollectionState: state }).watts, null);
+    assert.equal(row({ amdCollectionState: state }).watts, null);
+  }
+});

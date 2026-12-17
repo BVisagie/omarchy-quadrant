@@ -32,6 +32,8 @@ QtObject {
   property var memComp: ({ usedPct: 62, usedK: 20000000 })
   property var gpuDisplay: ({ pct: 38, estimated: false })
   property var gpu: ({ vendor: "intel" })
+  property string nvidiaCollectionState: "fresh"
+  property int gpuIntervalMs: barIntervalMs
   property string amdCollectionState: "fresh"
   property string gpuCollectionText: ""
   property var diskRates: ({ utilPct: 18, readBps: 10000, writeBps: 2000 })

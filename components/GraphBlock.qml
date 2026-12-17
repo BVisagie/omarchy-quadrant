@@ -32,11 +32,38 @@ Column {
   function selectWindow(longer) { if (longer !== longWindow) toggleWindow() }
 
   readonly property real windowSeconds: longWindow ? 3600 : 60
-  readonly property var points: Model.graphWindow(longWindow ? longPoints : finePoints, windowSeconds)
+  property var pressureModel: null
+  property string pressureMetric: ""
+  readonly property var livePsi: pressureModel && pressureModel.streamLive !== false && pressureModel.sample
+    ? pressureModel.sample.psi || null : null
+  readonly property var waits: pressureModel
+    ? (longWindow ? pressureModel.pressureLong : pressureModel.pressureHistory) || [] : []
+  readonly property var waitFields: {
+    if (!pressureMetric) return []
+    var pal = Model.seriesPalette(String(Commons.Color.accent), String(Commons.Color.urgent),
+                                 String(foreground), String(Commons.Color.background))
+    var list = [{ key: pressureMetric + "s10", label: "Any task", color: pal.primary }]
+    if (pressureMetric !== "c") list.push({ key: pressureMetric + "f10", label: "All active", color: pal.secondary })
+    return list.filter(function (field) {
+      return Model.graphValue(livePsi, field.key) !== null
+        || waits.some(function (p) { return Model.graphValue(p, field.key) !== null })
+    })
+  }
+  readonly property bool paired: waitFields.length > 0
+  readonly property var points: paired ? Model.pairedTimeline((longWindow ? longPoints : finePoints) || [], waits, windowSeconds)
+                                        : Model.graphWindow(longWindow ? longPoints : finePoints, windowSeconds)
+  readonly property real pairedTolerance: paired ? (longWindow ? 5 : sampleSeconds / 2) : -1
   readonly property var keys: fields.map(function (field) { return field.key })
   readonly property bool aligned: !stacked && graphLayout === "aligned" && fields.length > 1
   readonly property bool mirrored: !stacked && graphLayout === "mirrored" && fields.length === 2
   property real hoverFraction: -1
+  property var hoverSource: null
+  function moveHover(source, fraction) {
+    // A previous canvas can receive exit after the next one's first move.
+    if (fraction < 0 && hoverSource !== source) return
+    hoverSource = fraction < 0 ? null : source
+    hoverFraction = fraction
+  }
 
   // Summaries cover the same visible window as the plot. An hour's peak is
   // the largest 10 s mean, rather than a peak reconstructed from fine data.
@@ -172,6 +199,7 @@ Column {
     delegate: Column {
       required property int index
       readonly property real plotWidth: history.plotWidth
+      readonly property real axisWidth: history.axisWidth
       readonly property string hoverText: history.hoverText
       width: root.width
       spacing: Commons.Style.space(4)
@@ -187,6 +215,8 @@ Column {
         objectName: parent.index === 0 ? "historyPlot" : "historyPlot_" + parent.index
         width: parent.width
         height: root.graphHeight * (root.mirrored ? 1.5 : 1)
+        minimumAxisWidth: root.paired ? waitPlot.axisWidth : 0
+        hoverTolerance: root.pairedTolerance
         points: root.points
         fields: root.aligned ? [root.fields[parent.index]] : root.fields
         windowSeconds: root.windowSeconds
@@ -201,9 +231,62 @@ Column {
         fontFamily: root.fontFamily
         syncHover: true
         sharedHoverFraction: root.hoverFraction
-        onHovered: function (fraction) { root.hoverFraction = fraction }
+        onHovered: function (fraction) { root.moveHover(history, fraction) }
         onWheelMoved: root.toggleWindow()
       }
+    }
+  }
+
+  Components.Legend {
+    width: parent.width
+    visible: root.legend.length > 0
+    items: root.legend
+    foreground: root.foreground
+    fontFamily: root.fontFamily
+  }
+
+  Column {
+    visible: root.paired
+    width: root.width
+    spacing: Commons.Style.space(5)
+    Text {
+      textFormat: Text.PlainText
+      width: parent.width
+      wrapMode: Text.WordWrap
+      text: (root.pressureMetric === "i" ? "SYSTEM I/O WAITS" : root.pressureMetric === "m" ? "MEMORY WAITS" : "CPU WAITS") + (root.longWindow ? " · 10 s avg10 means" : " · 10 s")
+      font.family: root.fontFamily
+      font.pixelSize: Commons.Style.font.caption
+      font.bold: true
+      color: Model.dimColor(String(root.foreground), String(Commons.Color.background))
+    }
+    Components.Legend {
+      objectName: "waitLegend"
+      width: parent.width
+      foreground: root.foreground
+      fontFamily: root.fontFamily
+      items: root.waitFields.map(function (field) {
+        var point = root.hoverFraction >= 0 ? waitPlot.hoverInfo : root.livePsi
+        return { label: field.label, value: Model.formatPct(Model.graphValue(point, field.key), 1), color: field.color }
+      })
+    }
+    Components.HistoryGraph {
+      id: waitPlot
+      objectName: "pressurePlot"
+      width: parent.width
+      height: Commons.Style.space(56)
+      points: root.paired ? root.points : []
+      fields: root.waitFields
+      windowSeconds: root.windowSeconds
+      gapSeconds: Model.graphGapSeconds(root.sampleSeconds, root.longWindow)
+      fixedMax: 100
+      foreground: root.foreground
+      fontFamily: root.fontFamily
+      minimumAxisWidth: root.paired && plots.count && plots.itemAt(0) ? plots.itemAt(0).axisWidth : 0
+      hoverTolerance: root.pairedTolerance
+      syncHover: true
+      sharedHoverFraction: root.hoverFraction
+      onHovered: function (fraction) { root.moveHover(waitPlot, fraction) }
+      onWheelMoved: root.toggleWindow()
     }
   }
 
@@ -237,11 +320,4 @@ Column {
     }
   }
 
-  Components.Legend {
-    width: parent.width
-    visible: root.legend.length > 0
-    items: root.legend
-    foreground: root.foreground
-    fontFamily: root.fontFamily
-  }
 }

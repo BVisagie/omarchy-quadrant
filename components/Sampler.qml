@@ -16,16 +16,30 @@ Item {
   property var activeCommand: []
   property int timeoutMs: 6000
   property bool intentionalStop: false
+  property bool _exited: true
+  property bool _streamDone: true
   readonly property bool running: proc.running
+  readonly property bool collecting: proc.running || !_exited || !_streamDone
 
   signal result(string text)
   signal failed(string message)
+  signal settled()
+
+  function _maybeSettle() {
+    if (_exited && _streamDone) {
+      settleTimer.stop()
+      settled()
+    }
+  }
 
   function run() {
-    if (proc.running) return false
+    if (collecting) return false
     intentionalStop = false
+    _exited = false
+    _streamDone = false
     activeContext = context
     activeCommand = command.slice()
+    settleTimer.stop()
     killTimer.stop()
     watchdog.restart()
     proc.running = true
@@ -43,12 +57,29 @@ Item {
     command: root.activeCommand
     stdout: StdioCollector {
       waitForEnd: true
-      onStreamFinished: if (!root.intentionalStop) root.result(text)
+      onStreamFinished: {
+        if (!root.intentionalStop) root.result(text)
+        root._streamDone = true
+        root._maybeSettle()
+      }
     }
     onExited: function (exitCode) {
       watchdog.stop()
       killTimer.stop()
       if (exitCode !== 0 && !root.intentionalStop) root.failed("exited with code " + exitCode)
+      root._exited = true
+      if (root._streamDone) root._maybeSettle()
+      else settleTimer.restart()
+    }
+  }
+
+  Timer {
+    id: settleTimer
+    interval: 200
+    repeat: false
+    onTriggered: {
+      root._streamDone = true
+      root._maybeSettle()
     }
   }
 

@@ -9,6 +9,7 @@ import "." as Components
 Column {
   id: root
   property var panel: null
+  property var coordinator: root
   property var entries: []
   property var details: ({})
   property string context: ""
@@ -28,6 +29,7 @@ Column {
   function focusEntry(index) {
     if (!entries.length) return false
     index = Math.max(0, Math.min(entries.length - 1, index))
+    if (panel && panel.currentProcessList && panel.currentProcessList.inspecting) panel.currentProcessList.leaveMembers()
     selectedKey = entries[index].key
     keyboardActive = true
     if (panel && panel.currentProcessList && typeof panel.currentProcessList.clearCursor === "function") panel.currentProcessList.clearCursor()
@@ -44,7 +46,7 @@ Column {
   function activate() { if (selectedIndex >= 0) trigger(selectedIndex) }
   function revealFeedback() {
     if (keyboardActive && panel && panel.opened && !panel.settingsOpen && !panel.searchFocused
-        && panel.currentActions === root && runner.message !== ""
+        && panel.currentActions === coordinator && runner.message !== ""
         && typeof panel.scrollActionItem === "function") panel.scrollActionItem(feedback)
   }
   function unavailableReason(entry) {
@@ -111,7 +113,7 @@ Column {
             text: row.modelData.value
             color: Commons.Color.foreground
             font.family: Commons.Style.font.family
-            font.pixelSize: Commons.Style.font.body
+            font.pixelSize: Commons.Style.font.bodySmall
             width: parent.width
             wrapMode: Text.WrapAnywhere
             maximumLineCount: row.modelData.kind === "copy" ? 10 : 2

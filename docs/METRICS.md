@@ -13,7 +13,9 @@ Topology comes from sysfs: online cores keyed by package and core ID,
 Intel `cpu_core`/`cpu_atom` lists, or capacity/max-frequency clusters.
 The core grid collapses SMT siblings and keys load by CPU ID so offline
 cores do not shift other cores' readings. Frequency is the mean of the
-readable cpufreq policies. Pressure uses PSI CPU some/full avg10.
+readable cpufreq policies. Pressure uses PSI CPU `some` avg10 (Linux leaves
+system-wide CPU `full` undefined; legacy `cf10` records are accepted and
+ignored).
 
 Process CPU is the interval change in `/proc/<pid>/stat`, expressed as a
 share of the whole machine; the tooltip shows the one-core figure.
@@ -38,8 +40,9 @@ composition bar separates Applications, Kernel unreclaimable slab,
 Cache (page cache + Buffers + SReclaimable), and Free. These slices use a
 different calculation from used memory and need not match that percentage.
 
-Pressure displays PSI memory some avg10 as a numeric percentage, without a
-gauge or artificial ceiling. The used-memory graph
+Pressure displays PSI memory `some` (at least one task waiting) and `full`
+(all non-idle tasks waiting simultaneously) avg10 values in the paired **MEMORY
+WAITS** plot and bar tooltip. The used-memory graph
 follows its own range when usage varies; a flat series uses the full scale.
 Composition's Applications slice is an estimate of the remaining physical
 RAM, not a sum of process PSS or RSS. Swap and compressed-swap details are
@@ -72,11 +75,30 @@ metrics appear on the CPU tab. Automatic role detection uses positive
 hardware/name evidence; [device settings](SETTINGS.md) can override it.
 
 - **AMD:** `amdgpu` sysfs supplies busy, memory busy, per-engine busy,
-  VRAM, edge/junction temperature, power, and separate active core/memory DPM clocks when
+  VRAM, edge/junction temperature, fractional power (`power1_average` formatted
+  with literal decimals), and separate active core/memory DPM clocks when
   readable. Direct sysfs busy takes priority over a DRM overlay.
-- **NVIDIA:** timeout-bounded `nvidia-smi` polls supply utilization, VRAM,
-  temperature, power, and separate core/memory clocks while its segment or tab is visible.
-  It does not run in the streaming sampler.
+- **NVIDIA:** serialized, timeout-bounded `gpu-nvidia.py` passes invoke
+  `nvidia-smi` for utilization, VRAM, temperature, power, and separate
+  core/memory clocks. Bar segments and Hardware's opt-in **Include GPU**
+  request `summary` mode (one query); only a visible GPU tab requests `detail`
+  mode (adding `--query-compute-apps`). It does not run in the streaming
+  sampler. Before **each** vendor call, the helper scans `/sys/bus/pci/devices`
+  (bounded at 1024 entries) for all NVIDIA display/3D devices (`0x03*`),
+  including cards without a DRM node, and skips calls when any device is
+  suspended, transitioning, unreadable, or the scan/target is incomplete
+  (distinguishing selected sleep from peer suppression). For active cards with
+  `power/control=auto`, the Store enforces a shared boot-time quiet period
+  `Q = max(contribution)` across cards after each vendor attempt: negative
+  `autosuspend_delay_ms` or `control=on` contributes `0`, a missing/malformed
+  delay contributes `6 s`, and a nonnegative delay contributes
+  `min(delay + 1000, 60000)` ms. At the `60 s` cap, a longer driver autosuspend
+  delay can still be prevented from suspending. Metadata-only checks continue
+  at panel cadence without extending `Q`; timeouts or interrupted passes start
+  a conservative `60 s` guard from termination. A valid reading stays fresh
+  throughout its scheduled quiet period (`E = P + Q`, staleness after
+  `max(6000, 3 × E)` ms) while showing its original acquisition age. Physical
+  runtime-suspend preservation has not been verified on NVIDIA hardware here.
 - **Intel:** DRM fdinfo engine time supplies busy, with the selected
   card's RC6 / xe `gtidle` residency as a fallback. Both are presented as
   busy without an estimate prefix. The frequency-ratio fallback is an
@@ -106,7 +128,19 @@ Whole-device counters come from `/proc/diskstats`, excluding partitions
 and `loop*`, `ram*`, `zram*`, `fd*`, `nbd*`, and `sr*`. Device-mapper and
 md RAID with one physical parent fold onto it (a LUKS root can show as
 `nvme0n1`); arrays spanning multiple disks stay selectable as `md0`.
-Busy percentage is `io_ticks` over wall time, not a throughput percentage.
+Busy percentage is `io_ticks` over elapsed boot time (from `/proc/uptime`),
+not a throughput percentage. **Mean read/write time** is
+`(Δread_ms + Δwrite_ms) / (Δreads + Δwrites)` in milliseconds from `diskstats`
+fields 4 and 8 after the device name, excluding flushes and discards; it is
+unavailable (`--`) when no reads or writes completed. **Average outstanding
+I/O** is `Δweighted_ms / elapsed_ms` from field 11 (including requests in
+service and other operation types; a measured idle zero is valid). Counters are
+validated independently as nonnegative safe integers and rebaseline on the
+first observation, missing device, replacement, selection change, stream
+restart, counter reset, invalid elapsed time, or gap beyond the cadence-aware
+graph limit. System-wide I/O waits use `/proc/pressure/io` `some` and `full`
+avg10; Quadrant never attributes a system-wide wait spike to a single drive or
+PID.
 
 Mounts come from `df -P -B1 -T`; bind mounts collapse to the shortest path.
 The tab lists mounts on the selected device with capacity bars and Open actions.
@@ -149,8 +183,12 @@ no default route, it uses the first non-loopback interface. See
 ## History
 
 Graphs keep a 60 s window at the stream cadence and an hour of 10 s mean
-buckets. The hour survives a shell restart when the state directory is
-writable (see [stored data](../SECURITY.md#stored-data)). History is saved
+buckets. Each bucket tracks transient per-field sample counts while open so
+missing values between valid readings do not bias the mean (for example,
+`[2, null, 8]` averages to `5`). Counts are stripped on save; loaded buckets
+are treated as closed and replaced by a live bucket in the same 10-second
+interval on restart. The hour survives a shell restart when the state directory
+is writable (see [stored data](../SECURITY.md#stored-data)). History is saved
 every 30 s and when the store is destroyed; a crash can lose recent
 samples. Minute history and process sparklines are not persisted.
 Minute history is trimmed by timestamp, with a fixed 242-point safety cap
@@ -221,11 +259,14 @@ disk history, even when stream rates arrived first.
 
 Old history files with only `cardN` or disk names are adopted only if
 their save time is within the current boot, checked against `/proc/stat`
-`btime`. Missing boot/save metadata discards that device history. CPU and
-memory history is unaffected; network history still follows the interface
-name. Version 2 history files make the identity tags explicit; older
-Quadrant releases ignore that file version. See [Settings](SETTINGS.md)
-for replacement hardware and missing-ID limits.
+`btime`. Missing boot/save metadata discards that device history. CPU, memory, and system-wide `pressure` (`cs10`, `ms10`, `mf10`, `is10`,
+`if10`) history are untagged and unaffected by disk or GPU switches; network
+history still follows the interface name. Version 2 history files carry
+`pressure` additively and retire the unused `mem.p` field for new writes. Older
+v2 readers ignore `pressure` and may drop it on save; older Quadrant releases
+before v2 ignore the file version. Legacy `mem.p` values are never promoted
+into `pressure`. See [Settings](SETTINGS.md) for replacement hardware and
+missing-ID limits.
 
 Graphs leave breaks between samples beyond a cadence-dependent gap
 threshold; shorter interruptions may still be joined. The hour view's
@@ -238,8 +279,14 @@ busy is unavailable. Cached readings are not reinserted on CPU ticks. Held
 values retain acquisition age, while zero-count gap markers advance the
 plot clock and break even short suppression intervals without entering means.
 See the [AMD collection policy and hardware limits](AMD_RUNTIME_POWER.md).
-Other GPU history that relies on on-demand polling stops collecting once its
-last poll becomes stale.
+NVIDIA history likewise records each accepted acquisition once at its
+acquisition time (never replayed on stream ticks), feeding effective interval
+`E = P + Q` into graph and bar-trend gap thresholds. Normal quiet periods emit
+neither synthetic samples nor gaps (long quiet intervals may leave empty 10 s
+buckets); actual demand loss, sleep, transition, peer blocking, invalid
+targets, failures, or expiry insert explicit gap markers. Intel GPU history
+that relies on on-demand polling stops collecting once its last poll becomes
+stale.
 
 ## Temperature and missing values
 

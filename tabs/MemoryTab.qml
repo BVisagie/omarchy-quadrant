@@ -21,7 +21,6 @@ Item {
   readonly property var swap: sample ? Model.swapUsage(sample.mem) : null
   readonly property var swapRate: model ? model.swapRate : null
   readonly property var sysMem: model && model.sysInfo ? model.sysInfo.mem : null
-  readonly property var psi: sample ? sample.psi : null
   readonly property var pal: Model.seriesPalette(String(Commons.Color.accent), String(Commons.Color.urgent), String(Commons.Color.foreground), String(Commons.Color.background))
 
   implicitWidth: 200
@@ -58,19 +57,16 @@ Item {
       for (i = 0; i < m.swaps.length; i++) {
         var sw = m.swaps[i]
         var label = sw.kind
-        var value = sw.file
+        var note = ""
         if (sw.kind === "zram") {
           var base = sw.file.replace(/^.*\//, "")
           var z = zramByDev[base]
           label = base || "zram"
-          var bits = []
-          if (z && z.alg) bits.push(z.alg)
-          bits.push(Model.formatKiB(sw.sizeKb))
-          value = bits.join(" · ")
+          if (z && z.alg) note = z.alg
         } else {
-          value = (sw.file ? sw.file + " · " : "") + Model.formatKiB(sw.sizeKb)
+          note = sw.file || ""
         }
-        out.push({ label: label, value: value })
+        out.push({ label: label, value: Model.formatKiB(sw.sizeKb), note: note })
       }
     }
     return out
@@ -108,6 +104,8 @@ Item {
           }
 
           Components.GraphBlock {
+            pressureModel: root.model
+            pressureMetric: "m"
             width: parent.width
             title: "USED"
             finePoints: root.model ? root.model.memHistory : []
@@ -119,15 +117,13 @@ Item {
             formatValue: function (v) { return Model.formatPct(v, 1) }
             fields: [{ key: "u", label: "used", color: root.pal.primary }]
             legend: [
-              { label: "used", color: root.pal.primary, value: root.comp ? Model.formatPct(root.comp.usedPct, 1) : "--" },
-              { label: "pressure", color: root.pal.hot, value: root.psi && root.psi.ms10 !== null ? Model.formatPct(root.psi.ms10, 1) + " some" : "--" }
+              { label: "used", color: root.pal.primary, value: root.comp ? Model.formatPct(root.comp.usedPct, 1) : "--" }
             ]
             onToggleWindow: if (root.panel) root.panel.longWindow = !root.panel.longWindow
           }
 
           Components.StatRow { width: parent.width; wrapValue: true; label: "Available"; value: root.sample && root.sample.mem ? Model.formatKiB(root.sample.mem.avl) : "--" }
 
-          Components.StatRow { width: parent.width; wrapValue: true; label: "Pressure · some"; value: root.psi && root.psi.ms10 !== null && root.psi.ms10 !== undefined ? Model.formatPct(root.psi.ms10, 1) : "--"; objectName: "memoryPressure" }
 
           Components.Disclosure {
             width: parent.width
@@ -207,6 +203,8 @@ Item {
             active: root.active
             expandable: true
             expandedRows: root.expandedRows
+            memberMetric: "mem"
+            memberIndex: root.model && root.model.procMemberIndex || null
             expandedReady: root.model && root.model.procStats ? root.model.procStats.mode === "expanded" : false
             scopeText: Model.processScope(root.model ? root.model.procStats : null, "mem", expanded)
             width: parent.width
@@ -246,6 +244,7 @@ Item {
                 width: parent.width
                 label: modelData.label
                 value: modelData.value
+                note: modelData.note || ""
               }
             }
           }
