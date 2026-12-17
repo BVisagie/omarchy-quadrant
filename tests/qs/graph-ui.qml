@@ -54,6 +54,7 @@ ShellRoot {
     }
     function init() {
       Commons.Style.applyShellValues(initialStyle)
+      graph.pressureMetric = ""; graph.pressureModel = null
       graph.graphLayout = "overlay"; graph.longWindow = false; graph.hoverFraction = -1
       graph.finePoints = Fixture.history(false, "normal"); graph.longPoints = Fixture.history(true, "normal")
       graph.fixedMax = 100; graph.minimumMax = 0; graph.stacked = false; graph.band = false
@@ -67,6 +68,29 @@ ShellRoot {
     function plot(index) { return findChild(graph, index ? "historyPlot_" + index : "historyPlot") }
     function xAt(time, view) {
       return (time - graph.points[graph.points.length - 1].t + graph.windowSeconds) / graph.windowSeconds * (view.plotWidth - 1)
+    }
+    function test_pressure_tracks_mirrored_drive_at_same_time() {
+      graph.graphLayout = "mirrored"
+      graph.pressureMetric = "i"
+      graph.formatValue = function (v) { return Model.formatRate(v * 1048576) }
+      graph.pressureModel = { streamLive: false, sample: { psi: { is10: 50 } },
+        pressureHistory: graph.finePoints.slice(5).map(function (p) { return { t: p.t, is10: 12, if10: 0 } }) }
+      wait(30)
+      var first = plot(0), waits = findChild(graph, "pressurePlot"), legend = findChild(graph, "waitLegend")
+      verify(waits.visible)
+      compare(first.plotWidth, waits.plotWidth)
+      compare(legend.items[0].value, "--")
+      mouseMove(waits, waits.plotWidth / 2, waits.height / 2)
+      tryVerify(function () { return first.hoverInfo !== null })
+      compare(first.hoverInfo.t, waits.hoverInfo.t)
+      compare(legend.items[0].value, "12.0%")
+      compare(legend.items[1].value, "0.0%")
+      mouseMove(first, xAt(graph.points[2].t, first), first.height / 2)
+      tryCompare(first, "hoverIndex", 2)
+      compare(legend.items[0].value, "--")
+      mouseWheel(waits, waits.plotWidth / 2, waits.height / 2, 0, 120)
+      verify(graph.longWindow)
+      verify(!waits.visible)
     }
     function test_aligned_shares_time_scale_hover_and_duration() {
       graph.graphLayout = "aligned"

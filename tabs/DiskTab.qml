@@ -147,6 +147,8 @@ Item {
           }
 
           Components.GraphBlock {
+            pressureModel: root.model
+            pressureMetric: "i"
             objectName: "diskHistory"
             width: parent.width
             title: "THROUGHPUT"

@@ -274,7 +274,13 @@ ShellRoot {
       shared.netHistory = [{ t: 1000, rx: 10000, tx: 40000 }]
       wait(20)
       verify(trend(first, "net").axis.max >= 40000, "both directions set the shared ceiling")
+      shared.sample = { psi: { cs10: 0, ms10: 2.5, mf10: 1, is10: 12 } }
+      verify(first.tooltipFor("cpu").includes("any task 0.0%"))
+      verify(first.tooltipFor("mem").includes("all active tasks 1.0%"))
+      verify(first.tooltipFor("disk").includes("System I/O waits"))
       shared.streamLive = false
+      compare(first.tooltipFor("disk"), "Quadrant: sampler offline")
+      shared.sample = null
       compare(first.tooltipFor("net"), "Quadrant: sampler offline")
       verify(trend(first, "net").samples.length > 0, "offline state does not invent or clear history")
       shared.streamLive = true

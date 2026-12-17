@@ -54,12 +54,6 @@ Item {
   readonly property string hostLine: model && model.sysInfo ? Model.hostLine(model.sysInfo.host) : ""
   readonly property int coreCount: sample ? sample.cores : (sysCpu && sysCpu.threads ? sysCpu.threads : 1)
   readonly property bool loadHot: sample && sample.load[0] !== null && sample.load[0] > coreCount
-  readonly property string pressureText: {
-    var p = sample ? sample.psi : null
-    if (!p || p.cs10 === null) return ""
-    return Model.formatPct(p.cs10, 1) + " some"
-  }
-
   // ---- rows --------------------------------------------------------------
   readonly property var rows: Model.formatProcessGroups(model ? model.cpuRows : [], "cpu")
   readonly property var expandedRows: !processRoster.expanded || !root.active ? [] : Model.formatProcessGroups(model ? model.allCpuRows : [], "cpu")
@@ -97,6 +91,8 @@ Item {
           }
 
           Components.GraphBlock {
+            pressureModel: root.model
+            pressureMetric: "c"
             width: parent.width
             title: "LOAD"
             finePoints: root.model ? root.model.cpuHistory : []
@@ -237,13 +233,6 @@ Item {
               visible: text !== ""
             }
             Components.StatRow { width: parent.width; wrapValue: true; label: "Maximum frequency"; value: root.sysCpu ? Model.formatMhz(root.sysCpu.maxMhz) : "--" }
-            Components.StatRow {
-              wrapValue: true
-              width: parent.width
-              visible: root.pressureText !== ""
-              label: "Pressure"
-              value: root.pressureText
-            }
             Text {
               width: parent.width
               wrapMode: Text.WordWrap

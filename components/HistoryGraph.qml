@@ -20,6 +20,8 @@ Item {
   property color foreground: Commons.Color.foreground
   property string fontFamily: Commons.Style.font.family
   property bool showAxis: true
+  property real minimumAxisWidth: 0
+  property real hoverTolerance: -1
   property bool syncHover: false
   property real sharedHoverFraction: -1
   property real localHoverFraction: -1
@@ -101,7 +103,7 @@ Item {
     anchors.top: parent.top
     anchors.bottom: parent.bottom
     anchors.right: parent.right
-    anchors.rightMargin: root.axisWidth
+    anchors.rightMargin: Math.max(root.axisWidth, root.minimumAxisWidth)
 
     onPaint: {
       var ctx = getContext("2d")
@@ -192,6 +194,7 @@ Item {
     if (!points.length || w < 2) return -1
     var end = Number(points[points.length - 1].t)
     var t = end - windowSeconds + x / (w - 1) * windowSeconds
+    if (hoverTolerance >= 0) return Model.graphHoverIndex(points, t, 0, hoverTolerance)
     return Model.graphHoverIndex(points, t, gapSeconds, Math.min(gapSeconds / 2, 3 * windowSeconds / (w - 1)))
   }
 

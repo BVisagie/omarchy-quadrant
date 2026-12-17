@@ -229,7 +229,19 @@ BarWidget {
 
   function tooltipFor(metric) {
     var text = readingTooltipFor(metric)
-    if (!showTrends || !streamLive) return text
+    if (!streamLive) return text
+    var key = metric === "cpu" ? "c" : metric === "mem" ? "m" : metric === "disk" ? "i" : ""
+    var psi = store && store.sample ? store.sample.psi : null
+    if (key && psi) {
+      var some = Model.graphValue(psi, key + "s10")
+      var full = key === "c" ? null : Model.graphValue(psi, key + "f10")
+      if (some !== null || full !== null) {
+        text += "\n" + (key === "i" ? "System I/O waits" : "Waits") + " (10 s)"
+        if (some !== null) text += " · any task " + Model.formatPct(some, 1)
+        if (full !== null) text += " · all active tasks " + Model.formatPct(full, 1)
+      }
+    }
+    if (!showTrends) return text
     if (metric === "net") {
       var points = Model.barTrendPoints(historyFor("net"), "net")
       var ceiling = Model.graphAxis(points, ["rx", "tx"], { minimumMax: 1024 }).max

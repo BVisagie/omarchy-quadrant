@@ -462,8 +462,8 @@ ShellRoot {
       } })
       verify(view)
       wait(20)
-      var pressure = findChild(view, "memoryPressure")
-      compare(pressure.value, "31.2%")
+      var pressure = findChild(view, "waitLegend")
+      compare(pressure.items[0].value, "31.2%")
       verify(!findChild(view, "memoryPressureScale"), "numeric pressure needs no gauge ceiling")
       verify(findChild(view, "memoryAccounting").text.indexOf("total − available") >= 0)
     }
@@ -471,7 +471,7 @@ ShellRoot {
       var store = createTemporaryObject(storeComponent, testCase, { settingsRaw: { barIntervalMs: 250 }, saveIntervalMs: 60000 })
       verify(store)
       function sample(ts, tick) {
-        store.handleSample(JSON.stringify({ v: 1, ts: ts, up: 1000,
+        store.handleSample(JSON.stringify({ v: 1, ts: ts, up: ts, psi: { cs10: 4, ms10: 0, is10: 2 },
           cpu: [100 + tick * 10, 0, 20 + tick, 500 + tick * 10, 0, 0, 0, 0],
           mem: { tot: 1000, fre: 200, avl: 400, buf: 50, cac: 100, srec: 10, slab: 20, swtot: 0, swfre: 0 }, net: [], disk: [] }))
       }
@@ -481,7 +481,7 @@ ShellRoot {
       store.applySettings({ barIntervalMs: 10000 })
       sample(1070, 241)
       compare(store.barIntervalMs, 10000)
-      for (var history of [store.cpuHistory, store.memHistory]) {
+      for (var history of [store.cpuHistory, store.memHistory, store.pressureHistory]) {
         compare(history[0].t, 1010, "old-cadence points remain until they age out")
         compare(history[history.length - 1].t, 1070)
         compare(history.length, 202)

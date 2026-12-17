@@ -47,7 +47,7 @@ HardwareFixture {
   property var memComp: Model.memComposition(sample.mem)
   sample: ({
     cores: 22, tempC: 52, uptimeS: 19260, load: [1.42, 1.08, 0.84],
-    psi: { cs10: 0.1, cf10: 0, ms10: 0, mf10: 0 },
+    psi: { cs10: 0.1, ms10: 0, mf10: 0, is10: 3.2, if10: 0.4 },
     mem: { tot: 32 * 1048576, avl: 22 * 1048576, fre: 17 * 1048576,
       buf: 0, cac: 6 * 1048576, srec: 0, slab: 0.5 * 1048576, swtot: 32 * 1048576, swfre: 32 * 1048576 },
     net: [{ n: "eth0", rx: 2.6 * 1073741824, tx: 384 * 1048576 }, { n: "wlan0", rx: 0, tx: 0 }]
@@ -99,7 +99,7 @@ HardwareFixture {
       { source: "/dev/nvme0n1p3", target: "/home", size: 800 * 1073741824, used: 288 * 1073741824, pct: 36 }],
     backing: { nvme0n1p2: "nvme0n1", nvme0n1p3: "nvme0n1" }
   })
-  property var diskRates: ({ utilPct: 20, readBps: 25 * 1048576, writeBps: 8 * 1048576, readIops: 640, writeIops: 256 })
+  property var diskRates: ({ utilPct: 20, readBps: 25 * 1048576, writeBps: 8 * 1048576, readIops: 640, writeIops: 256, requestMs: 1.55, outstanding: 1.39 })
   property var ifaceRates: ({ rxBps: 2.4 * 1048576, txBps: 180 * 1024 })
   property var netRows: [
     { pid: 2200, comm: "brave", rx: 2 * 1048576, tx: 100 * 1024, sortKey: 2.1 * 1048576, history: [1, 2, 3, 2, 4, 3] },
@@ -131,6 +131,10 @@ HardwareFixture {
   }
   function history(longer, kind) {
     return Graphs.history(longer, "normal").map(function (p) {
+      if (kind === "pressure") {
+        var stall = Math.max(0, p.b - 43)
+        return { t: p.t, cs10: 0.1 + stall / 2, ms10: stall / 3, mf10: 0, is10: 3.2 + stall * 2, if10: 0.4 + stall * 0.55 }
+      }
       if (kind === "cpu") return { t: p.t, u: p.b * 12 / 38, s: p.b * 4 / 38, io: p.b * 2 / 38, st: 0 }
       if (kind === "mem") return { t: p.t, u: 31.25 + (p.b - 38) / 28 }
       if (kind === "disk") return { t: p.t, r: p.b / 38 * fixture.diskRates.readBps, w: p.v / 66 * fixture.diskRates.writeBps }
@@ -142,6 +146,8 @@ HardwareFixture {
       return { t: p.t, b: p.b, v: p.v }
     })
   }
+  property var pressureHistory: history(false, "pressure")
+  property var pressureLong: history(true, "pressure")
   property var cpuHistory: history(false, "cpu")
   property var cpuLong: history(true, "cpu")
   property var memHistory: history(false, "mem")

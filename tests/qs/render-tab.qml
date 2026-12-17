@@ -168,6 +168,13 @@ ShellRoot {
       Ui.PanelSeparator { visible: harness.showHeader; width: parent.width }
       Loader {
         onLoaded: {
+          if (item && harness.tab === "disk" && Quickshell.env("QUADRANT_RENDER_WAITS") === "1") {
+            function hover(child) {
+              if (child.objectName === "diskHistory") child.hoverFraction = 0.9
+              else for (var c of child.children) hover(c)
+            }
+            hover(item)
+          }
           if (item && item.processList && Quickshell.env("QUADRANT_RENDER_EXPANDED") === "1") {
             item.processList.expanded = true
             item.processList.query = Quickshell.env("QUADRANT_RENDER_QUERY")

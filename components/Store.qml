@@ -453,6 +453,7 @@ Item {
   property var ifaceRates: null
   property var cpuHistory: []
   property var memHistory: []
+  property var pressureHistory: []
   property var gpuHistory: []
   property var netHistory: []
   property var diskHistory: []
@@ -688,8 +689,13 @@ Item {
       cpuHistory = Model.pushTimedWindow(cpuHistory, cpuPoint, s.ts, 60, historyLimit)
       cpuLong = Model.pushBucket(adoptLoaded("cpu", ""), cpuPoint, s.ts, longBucketS, longWindowS)
     }
+    // System PSI remains independent of availability and device selection.
+    var psi = s.psi || {}
+    var pressure = { cs10: psi.cs10, ms10: psi.ms10, mf10: psi.mf10, is10: psi.is10, if10: psi.if10 }
+    pressureHistory = Model.pushTimedWindow(pressureHistory, pressure, s.ts, 60, historyLimit)
+    pressureLong = Model.pushBucket(adoptLoaded("pressure", ""), pressure, s.ts, longBucketS, longWindowS)
     if (comp) {
-      var memPoint = { u: comp.usedPct, p: s.psi ? s.psi.ms10 : null }
+      var memPoint = { u: comp.usedPct }
       memHistory = Model.pushTimedWindow(memHistory, memPoint, s.ts, 60, historyLimit)
       memLong = Model.pushBucket(adoptLoaded("mem", ""), memPoint, s.ts, longBucketS, longWindowS)
     }
@@ -1659,6 +1665,7 @@ Item {
   property int saveIntervalMs: 30000
   property var cpuLong: []
   property var memLong: []
+  property var pressureLong: []
   property var gpuLong: []
   property var netLong: []
   property var diskLong: []
@@ -1678,7 +1685,7 @@ Item {
   // live array is returned unchanged.
   function adoptLoaded(series, tag, legacyName) {
     var live = series === "cpu" ? cpuLong : series === "mem" ? memLong
-             : series === "gpu" ? gpuLong : series === "net" ? netLong : diskLong
+             : series === "pressure" ? pressureLong : series === "gpu" ? gpuLong : series === "net" ? netLong : diskLong
     var loaded = loadedHistory
     if (!loaded || !loaded.series || !loaded.series[series]) return live
     // Do not consume device history while identity is still in flight.
@@ -1703,11 +1710,12 @@ Item {
     historyDirty = false
     cpuLong = adoptLoaded("cpu", "")
     memLong = adoptLoaded("mem", "")
+    pressureLong = adoptLoaded("pressure", "")
     netLong = adoptLoaded("net", effectiveInterface)
     if (gpu) gpuLong = adoptLoaded("gpu", gpuSeriesIdentity, gpu.card)
     if (effectiveDisk) diskLong = adoptLoaded("disk", diskIdentity, effectiveDisk)
     var payload = Model.historyFilePayload(
-      { cpu: cpuLong, mem: memLong, gpu: gpuLong, net: netLong, disk: diskLong },
+      { cpu: cpuLong, mem: memLong, pressure: pressureLong, gpu: gpuLong, net: netLong, disk: diskLong },
       { gpu: gpuSeriesIdentity, iface: effectiveInterface, disk: diskSeriesIdentity },
       Date.now() / 1000)
     // Stable, unresolved history can wait for an absent device. Never
