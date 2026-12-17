@@ -18,6 +18,7 @@ Ui.PanelKeyCatcher {
   onCloseRequested: {
     if (!panel) return
     if (panel.currentActions && panel.currentActions.keyboardActive) panel.currentActions.leaveFocus()
+    else if (panel.currentProcessList && panel.currentProcessList.inspecting) panel.currentProcessList.leaveMembers()
     else panel.close()
   }
   onTabRequested: function (direction) { if (panel) panel.switchPanel(direction) }
@@ -29,7 +30,12 @@ Ui.PanelKeyCatcher {
       else panel.moveCursor(dy)
     }
   }
-  onActivateRequested: if (panel && panel.currentActions && panel.currentActions.keyboardActive) panel.currentActions.activate()
+  onActivateRequested: {
+    if (!panel) return
+    if (panel.currentActions && panel.currentActions.keyboardActive) panel.currentActions.activate()
+    else if (panel.currentProcessList && panel.currentProcessList.canInspect)
+      panel.currentProcessList.openMembers(panel.currentProcessList.cursorIndex)
+  }
   onTextKey: function (t) {
     if (!panel) return
     if (t === "/" && panel.currentProcessList) {

@@ -157,6 +157,8 @@ Item {
             active: root.active
             expandable: true
             expandedRows: root.expandedRows
+            memberMetric: "cpu"
+            memberIndex: root.model && root.model.procMemberIndex || null
             expandedReady: root.model && root.model.procStats ? root.model.procStats.mode === "expanded" : false
             scopeText: Model.processScope(root.model ? root.model.procStats : null, "cpu", expanded)
             width: parent.width

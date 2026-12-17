@@ -229,6 +229,33 @@ ShellRoot {
       keyClick(Qt.Key_S); check(fakePanel.settingsOpen); check(!disk.actionList.keyboardActive)
       keyClick(Qt.Key_Escape); check(!fakePanel.settingsOpen)
     }
+    function test_process_members_yield_to_mount_actions() {
+      fakePanel.currentTab = "disk"
+      var roster = disk.processList
+      roster.reset()
+      var sample = Model.parseProcessSample({ mode: "expanded", rows: [
+        { pid: 7, start: 5, comm: "worker", read: 10, write: 20, ioVisible: true }
+      ] })
+      fixture.procMemberIndex = Model.processMemberIndex(sample)
+      fixture.allIoRows = Model.processGroups(sample, "io")
+      var polls = fixture.polls
+      keyClick("/")
+      tryCompare(roster, "searchFocused", true)
+      keyClick(Qt.Key_Return)
+      keyClick(Qt.Key_Return)
+      check(roster.inspecting)
+      equal(roster.selectedRow.secondaryValueText, "W 20 B/s")
+      keyClick(Qt.Key_Tab)
+      equal(fakePanel.switches, 1)
+      keyClick(Qt.Key_A)
+      check(disk.actionList.keyboardActive && !roster.inspecting && !roster.cursorActive)
+      keyClick(Qt.Key_Escape)
+      check(!disk.actionList.keyboardActive && fakePanel.opened)
+      equal(fixture.polls, polls)
+      roster.reset()
+      fixture.procMemberIndex = null
+      fixture.allIoRows = []
+    }
     function test_hidden_tabs_hold_no_search_field() {
       function field(tab) { return findChild(tab.processList, "processSearch") }
       network.processList.reset(); disk.processList.reset()

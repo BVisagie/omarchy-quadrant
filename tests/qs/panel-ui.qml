@@ -150,6 +150,80 @@ ShellRoot {
       verify(registry.call(target, "setBarSegment", ["cpu", "FaLsE"]).ran)
       verify(!store.segmentEnabled("cpu"))
     }
+    function test_process_members_are_local_to_each_panel() {
+      var store = createTemporaryObject(storeComponent, this, { saveIntervalMs: 60000 })
+      var host = createTemporaryObject(hostComponent, testWindow.contentItem, { store: store })
+      var first = createTemporaryObject(panelComponent, testWindow.contentItem, { hostWidget: host })
+      var second = createTemporaryObject(panelComponent, testWindow.contentItem, { hostWidget: host })
+      first.showTab("cpu")
+      second.showTab("mem")
+      // Inject one shared expanded sample without starting a live helper.
+      store.expandedProcessViewers = 2
+      var rows = [{ pid: 7, start: 5, comm: "worker", cpu: 1, memory: 1024, kind: "rss" },
+                  { pid: 8, start: 6, comm: "worker", cpu: 7, memory: 2048, kind: "rss" },
+                  { pid: 9, start: 7, comm: "editor", cpu: 0, memory: 4096, kind: "rss" }]
+      function sample() {
+        store.applyProcessSample(JSON.stringify({ ok: true, payload: { mode: "expanded", dt: 1, procs: 3, rows: rows } }))
+      }
+      sample()
+      var cpu = first.currentProcessList, mem = second.currentProcessList
+      mem.expanded = true
+      mem.openMembers(0)
+      verify(mem.inspecting)
+      compare(mem.selectedRow.pid, 9)
+      compare(mem.selectedRow.secondaryValueText, "RSS")
+      first.focusProcessKeys()
+      keyClick(Qt.Key_Slash)
+      tryCompare(cpu, "searchFocused", true)
+      keyClick(Qt.Key_7)
+      keyClick(Qt.Key_Return)
+      verify(!cpu.inspecting && !cpu.searchFocused)
+      keyClick(Qt.Key_Enter)
+      verify(cpu.inspecting)
+      compare(cpu.selectedRow.pid, 7)
+      compare(cpu.selectedRow.valueText, "1.0%")
+      keyClick(Qt.Key_Up)
+      compare(cpu.selectedRow.pid, 8)
+      rows[1].cpu = 0
+      sample()
+      compare(cpu.cursorIndex, 1)
+      compare(cpu.selectedRow.pid, 8)
+      compare(mem.selectedRow.pid, 9)
+      keyClick(Qt.Key_Escape)
+      verify(first.opened && !cpu.inspecting && cpu.expanded)
+      compare(cpu.selectedRow.comm, "worker")
+      compare(cpu.query, "7")
+      keyClick(Qt.Key_Return)
+      verify(cpu.inspecting)
+      keyClick(Qt.Key_Slash)
+      tryCompare(cpu, "searchFocused", true)
+      verify(!cpu.inspecting)
+      keyClick(Qt.Key_Down)
+      keyClick(Qt.Key_Return)
+      verify(cpu.inspecting)
+      keyClick(Qt.Key_S)
+      verify(first.settingsOpen && !cpu.inspecting && mem.inspecting)
+      keyClick(Qt.Key_Escape)
+      verify(!first.settingsOpen)
+      cpu.openMembers(0)
+      verify(cpu.inspecting)
+      first.currentTab = "disk"
+      verify(!cpu.inspecting && mem.inspecting)
+      first.currentTab = "cpu"
+      cpu.openMembers(0)
+      verify(cpu.inspecting)
+      cpu.expanded = false
+      verify(!cpu.inspecting && mem.inspecting)
+      cpu.expanded = true
+      cpu.openMembers(0)
+      first.close()
+      verify(!cpu.inspecting && !cpu.expanded && mem.inspecting)
+      second.focusProcessKeys()
+      keyClick(Qt.Key_Escape)
+      verify(second.opened && !mem.inspecting)
+      keyClick(Qt.Key_Escape)
+      verify(!second.opened)
+    }
     function test_duration_buttons_share_window_without_toggling_selected_choice() {
       var hour = findChild(firstGraph, "graphHour")
       var minute = findChild(secondGraph, "graphMinute")

@@ -1457,6 +1457,7 @@ Item {
   property var allMemRows: []
   property var allIoRows: []
   property var procStats: null
+  property var procMemberIndex: null
   property string procError: ""
   readonly property bool procSampleWanted: openPanels > 0 && (cpuTabViewers > 0 || memTabViewers > 0 || diskTabViewers > 0)
   readonly property bool procExpandedWanted: expandedProcessViewers > 0
@@ -1471,7 +1472,11 @@ Item {
     procWarmupAvailable = procSampleWanted
     if (procSampleWanted) pollProcesses()
   }
-  onProcExpandedWantedChanged: if (procSampleWanted) pollProcesses()
+  onProcExpandedWantedChanged: {
+    if (!procExpandedWanted) procMemberIndex = null
+    if (procSampleWanted) pollProcesses()
+  }
+  onProcErrorChanged: if (procError !== "") procMemberIndex = null
 
   function applyProcessSample(text) {
     procLastFinishedMs = Date.now()
@@ -1498,6 +1503,9 @@ Item {
     }
     procSample = parsed
     if ((parsed.mode === "expanded") === procExpandedWanted) procRequestTimer.stop()
+    // Publish before the groups so each inspected list resolves the new
+    // identities against the same sample, even with multiple viewers.
+    procMemberIndex = procExpandedWanted ? Model.processMemberIndex(parsed) : null
     procStats = parsed
     var totalK = sample ? sample.mem.tot : 0
     allCpuRows = withSpark("cpu", Model.processGroups(parsed, "cpu", totalK))

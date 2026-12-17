@@ -28,6 +28,7 @@ Column {
   function focusEntry(index) {
     if (!entries.length) return false
     index = Math.max(0, Math.min(entries.length - 1, index))
+    if (panel && panel.currentProcessList && panel.currentProcessList.inspecting) panel.currentProcessList.leaveMembers()
     selectedKey = entries[index].key
     keyboardActive = true
     if (panel && panel.currentProcessList && typeof panel.currentProcessList.clearCursor === "function") panel.currentProcessList.clearCursor()

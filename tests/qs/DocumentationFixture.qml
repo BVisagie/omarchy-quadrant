@@ -116,15 +116,20 @@ HardwareFixture {
   property var allCpuRows: processRows("cpu", true)
   property var allMemRows: processRows("mem", true)
   property var allIoRows: processRows("io", true)
+  readonly property var processSample: ({ mode: "expanded", rows:
+    ["brave", "brave", "t3code", "t3code", "blender", "quickshell", "Hyprland", "terminal", "git", "music"].map(function (name, i) {
+      return { pid: 2200 + i * 100, start: 100 + i, comm: name, memory: 420 * 1024 / (i + 1), kind: "rss",
+        cpu: 4 / (i + 1), core: 88 / (i + 1), read: 1048576 / (i + 1), write: 1048576 / (i + 1) / 3, ioVisible: true }
+    }) })
+  readonly property var procMemberIndex: expandedProcesses ? Model.processMemberIndex(processSample) : null
   function processRows(metric, expanded) {
-    var names = ["brave", "brave", "t3code", "t3code", "blender", "quickshell", "Hyprland", "terminal", "git", "music"]
-    var rows = names.map(function (name, i) {
-      var value = metric === "mem" ? (expanded ? 420 : 320) * 1024 / (i + 1) : metric === "cpu" ? 4 / (i + 1) : 1048576 / (i + 1)
-      return { pid: 2200 + i * 100, start: 100 + i, comm: name, value: value,
-        core: metric === "cpu" ? value * 22 : null, read: metric === "io" ? value : null,
-        write: metric === "io" ? value / 3 : null, kind: metric === "mem" ? (expanded ? "rss" : "pss") : "" }
+    var rows = processSample.rows.map(function (row, i) {
+      var value = metric === "mem" ? (expanded ? row.memory : 320 * 1024 / (i + 1)) : metric === "cpu" ? row.cpu : row.read
+      return { pid: row.pid, start: row.start, comm: row.comm, value: value,
+        core: metric === "cpu" ? row.core : null, read: metric === "io" ? row.read : null,
+        write: metric === "io" ? row.write : null, kind: metric === "mem" ? (expanded ? "rss" : "pss") : "" }
     })
-    return Model.nameAndCollapse(rows, expanded ? names.length : 5).map(function (row) {
+    return Model.nameAndCollapse(rows, expanded ? rows.length : 5).map(function (row) {
       return Object.assign({}, row, { pct: metric === "mem" ? row.value / fixture.sample.mem.tot * 100 : 0,
         sortKey: row.value, history: [row.value * 0.6, row.value * 0.8, row.value * 0.7, row.value] })
     })

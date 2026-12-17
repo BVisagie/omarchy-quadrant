@@ -63,7 +63,10 @@ Panel {
   onCurrentTabChanged: { clearCursor(); leaveActionFocus(); focusProcessKeys() }
   onSettingsOpenChanged: {
     leaveActionFocus()
-    if (settingsOpen && currentProcessList) currentProcessList.suspendSearch()
+    if (settingsOpen && currentProcessList) {
+      currentProcessList.leaveMembers()
+      currentProcessList.suspendSearch()
+    }
   }
   onOpenedChanged: {
     if (opened) refreshActiveTab()

@@ -55,6 +55,9 @@ ShellRoot {
     function cleanupTestCase() {
       console.log("QPROCESSUI " + JSON.stringify({ passed: qtest_results.passCount, failed: qtest_results.failCount }))
     }
+    function cleanup() {
+      if (qtest_results.failed) console.error("QPROCESSUI failure: " + qtest_results.functionName + " " + qtest_results.dataTag)
+    }
     function group(pid, start, name, value) {
       var r = Model.nameAndCollapse([{ pid: pid, start: start, comm: name, value: value }], 1)[0]
       r.sortKey = value
@@ -67,6 +70,8 @@ ShellRoot {
       roster.visible = true
       roster.reset()
       roster.errorText = ""
+      roster.memberMetric = "cpu"
+      roster.memberIndex = null
       roster.rows = [group(1, 1, "first", 1), group(2, 2, "second", 2)]
       roster.expandedRows = Array.from({ length: 400 }, function (_, i) { return group(1000 + i, i, "worker-" + i, i) })
       roster.sortMode = "sticky"
@@ -148,6 +153,160 @@ ShellRoot {
       roster.selectRow(0)
       roster.expandedRows = workers(99)
       verify(!roster.cursorActive)
+    }
+    function publish(rows) {
+      var sample = Model.parseProcessSample({ mode: "expanded", rows: rows })
+      roster.memberIndex = Model.processMemberIndex(sample)
+      roster.expandedRows = Model.formatProcessGroups(Model.processGroups(sample, roster.memberMetric), roster.memberMetric)
+    }
+    function workers() {
+      return [{ pid: 7, start: 5, comm: "worker", cpu: 1, ioVisible: true, read: 10, write: 0 },
+              { pid: 8, start: 6, comm: "worker", cpu: 2, ioVisible: true, read: 0, write: 20 }]
+    }
+    function test_member_cursor_survives_reorder_but_not_pid_reuse() {
+      var rows = workers()
+      publish(rows)
+      roster.expanded = true
+      roster.openMembers(0)
+      verify(roster.inspecting)
+      compare(roster.selectedRow.pid, 8)
+      for (var i = 0; i < 10; i++) {
+        rows[0].cpu = i % 2 ? 3 : 1
+        publish(rows)
+        compare(roster.cursorIndex, i % 2)
+        compare(roster.selectedRow.pid, 8)
+      }
+      rows[1].start++
+      publish(rows)
+      verify(roster.inspecting && !roster.cursorActive)
+      roster.moveCursor(1)
+      compare(roster.selectedRow.pid, 7)
+      rows.shift()
+      publish(rows)
+      verify(roster.inspecting && !roster.cursorActive)
+      rows[0].start++
+      publish(rows)
+      verify(!roster.inspecting && !roster.cursorActive)
+    }
+    function test_member_pid_match_lost_data() {
+      return [{ tag: "reuse", reuse: true }, { tag: "exit", reuse: false }]
+    }
+    function test_member_pid_match_lost(data) {
+      var rows = workers()
+      publish(rows)
+      roster.expanded = true
+      roster.query = "7"
+      roster.openMembers(0)
+      compare(roster.cursorIndex, 1)
+      compare(roster.displayRows.length, 2)
+      verify(roster.selectedRow.matched)
+      compare(findChild(roster, "processSubtotal").text, "3.0% · 2/2 measured")
+      if (data.reuse) rows[0].start++
+      else rows.shift()
+      publish(rows)
+      verify(!roster.inspecting && !roster.cursorActive)
+      compare(roster.query, "7")
+      compare(roster.displayRows.length, data.reuse ? 1 : 0)
+    }
+    function test_member_coverage_and_errors() {
+      roster.memberMetric = "io"
+      var rows = workers()
+      publish(rows)
+      roster.expanded = true
+      roster.openMembers(0)
+      rows[1].ioVisible = false
+      rows[1].read = rows[1].write = null
+      publish(rows)
+      verify(roster.inspecting)
+      compare(roster.displayRows[1].valueText, "Restricted")
+      compare(findChild(roster, "processSubtotal").text, "≥ R 10 B/s · ≥ W 0 B/s · 1/2 measured")
+      rows[0].ioVisible = false
+      rows[0].read = rows[0].write = null
+      publish(rows)
+      verify(!roster.inspecting, "complete permission loss returns to results")
+      compare(roster.displayRows[0].valueText, "Restricted")
+      publish(workers())
+      roster.openMembers(0)
+      roster.errorText = "Process sample exceeds the 1 MiB limit"
+      verify(!roster.inspecting && !roster.cursorActive)
+      roster.errorText = ""
+      roster.openMembers(0)
+      verify(roster.inspecting)
+      roster.memberIndex = null
+      verify(!roster.inspecting)
+      publish(rows)
+      roster.openMembers(0)
+      publish([])
+      verify(!roster.inspecting && !roster.cursorActive)
+    }
+    function test_member_group_moves_beyond_cap_and_back() {
+      var rows = Array.from({ length: 400 }, function (_, i) {
+        return { pid: 1000 + i, start: i, comm: "job-" + i, cpu: 1 }
+      })
+      rows[399].cpu = 2
+      publish(rows)
+      roster.expanded = true
+      roster.openMembers(0)
+      rows[399].cpu = 0
+      publish(rows)
+      verify(roster.inspecting)
+      compare(roster.selectedRow.pid, 1399)
+      compare(roster.selectedRow.value, 0)
+      rows[399].cpu = 3
+      publish(rows)
+      roster.leaveMembers()
+      compare(roster.selectedRow.pid, 1399)
+      compare(roster.selectedRow.value, 3)
+      rows[399].cpu = 0
+      publish(rows)
+      roster.query = "1399"
+      roster.openMembers(0)
+      verify(roster.inspecting && roster.selectedRow.matched)
+    }
+    function test_member_pointer_scroll_back_and_narrow_virtualization() {
+      roster.width = 300
+      roster.sortMode = "name"
+      var rows = Array.from({ length: 400 }, function (_, i) {
+        return { pid: 1000 + i, start: i, comm: "job-" + (1000 + i), cpu: 1 }
+      })
+      for (var i = 0; i < 600; i++) rows.push({ pid: 2000 + i, start: i, comm: "job-1102", cpu: 0 })
+      publish(rows)
+      roster.expanded = true
+      roster.query = "job"
+      wait(30)
+      var list = findChild(roster, "processRows")
+      list.positionViewAtIndex(100, ListView.Beginning)
+      list.contentY += 13
+      var y = list.contentY
+      wait(30)
+      var row = list.itemAtIndex(102)
+      verify(row.disclosure)
+      mouseClick(row)
+      tryCompare(roster, "inspecting", true)
+      tryCompare(list, "count", 601)
+      wait(30)
+      compare(list.contentY, list.originY)
+      verify(searchField() === null)
+      verify(list.contentItem.children.length < 25)
+      mouseWheel(list, 90, 90, 0, -120)
+      tryVerify(function () { return list.contentY > list.originY })
+      tryCompare(list, "moving", false)
+      var memberY = list.contentY
+      publish(rows)
+      publish(rows)
+      wait(30)
+      fuzzyCompare(list.contentY, memberY, 0.5)
+      verify(list.contentItem.children.length < 25)
+      mouseClick(findChild(roster, "processBack"))
+      tryCompare(roster, "inspecting", false)
+      wait(30)
+      compare(roster.selectedRow.comm, "job-1102")
+      compare(roster.query, "job")
+      compare(roster.sortMode, "name")
+      fuzzyCompare(list.contentY, y, 0.5)
+      roster.openMembers(102)
+      mouseClick(findChild(roster, "processExpand"))
+      verify(!roster.expanded && !roster.inspecting)
     }
     function test_sorting_in_both_modes() {
       roster.cycleSort()
