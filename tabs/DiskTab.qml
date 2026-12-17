@@ -174,6 +174,7 @@ Item {
 
           Components.StatRow {
             width: parent.width; wrapValue: true
+            labelMaximumRatio: 0.7
             label: "Mean read/write time"
             value: root.rates && typeof root.rates.requestMs === "number" ? root.rates.requestMs.toFixed(2) + " ms" : "--"
           }
@@ -185,6 +186,7 @@ Item {
             title: "I/O details"
             Components.StatRow {
               width: parent.width; wrapValue: true
+              labelMaximumRatio: 0.7
               label: "Average outstanding I/O"
               value: root.rates && typeof root.rates.outstanding === "number" ? root.rates.outstanding.toFixed(2) : "--"
             }

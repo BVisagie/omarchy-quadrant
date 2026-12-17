@@ -41,7 +41,7 @@ self-held FIFO provides timing. Setup and cleanup use external tools.
 | `gpu-stats list` | Startup and `R`; detected GPU inventory and PCI identities |
 | `process-sample` → `qproc.py` | CPU, Memory, or Drives tab open; one `/proc` walk for all three |
 | `process-net` | Network tab open with a valid interface; TCP attribution |
-| `gpu-stats sample nvidia` | NVIDIA segment or GPU tab visible |
+| `gpu-stats sample nvidia` → `gpu-nvidia.py` | Serialized pass while NVIDIA segment, Hardware **Include GPU**, or GPU tab is visible (`summary` for bar/Hardware; `detail` adds compute apps on GPU tab only), gated by PCI runtime PM and boot-time cooldown |
 | `gpu-stats sample amd/intel` → `gpu-drm` | GPU tab open, or GPU segment visible when DRM polling is needed for busy; integrated GPU while CPU tab is open |
 | `disk-info usage` | Drives tab open; mount capacity and NVMe temperatures |
 | `hardware-info.py list` | Startup and `R`; sensor/package/battery metadata, without telemetry inputs |
@@ -55,8 +55,10 @@ The stream samples at most once every five seconds when all bar viewers
 are hidden or locked and no panel is active. This keeps coarse history
 points. A hidden bar drops its GPU segment's polling demand, and a lock
 also drops the panel's demand.
-Settings-view visibility does not clear the current metric tab's viewer
-flag, so its polls can continue while settings is open. `R` re-enumerates
+Settings-view visibility clears panel-tab viewer flags (including Hardware's
+`gpuPower` opt-in), and screen lock clears both panel-tab and bar-segment
+demand. A visible bar segment stays independent of settings until the bar is
+hidden or locked. `R` re-enumerates
 GPU and disk inventory; settings and history resolve physical identities
 before choosing kernel names. GPU pollers capture their command and device
 identity at launch, so a result from a replaced or renumbered card cannot
@@ -91,8 +93,8 @@ checks need the runtime tools, ShellCheck, Ruff, mawk, and gawk.
 ```sh
 node --test tests/lib/*.test.js
 python3 -m unittest discover -s tests/py -t . -v
-ruff check --no-cache scripts/gpu-drm scripts/qproc.py scripts/helper-envelope.py scripts/panel-action.py scripts/hardware-info.py scripts/amd-runtime-power.py scripts/process-icons.py tests/py tests/bench-bar.py tests/qs/*.py
-python3 -m py_compile scripts/gpu-drm scripts/qproc.py scripts/helper-envelope.py scripts/panel-action.py scripts/hardware-info.py scripts/amd-runtime-power.py scripts/process-icons.py tests/bench-bar.py tests/qs/*.py
+ruff check --no-cache scripts/gpu-drm scripts/gpu-nvidia.py scripts/qproc.py scripts/helper-envelope.py scripts/panel-action.py scripts/hardware-info.py scripts/amd-runtime-power.py scripts/process-icons.py tests/py tests/bench-bar.py tests/qs/*.py
+python3 -m py_compile scripts/gpu-drm scripts/gpu-nvidia.py scripts/qproc.py scripts/helper-envelope.py scripts/panel-action.py scripts/hardware-info.py scripts/amd-runtime-power.py scripts/process-icons.py tests/bench-bar.py tests/qs/*.py
 bash tests/intel-freq-paths.sh
 bash tests/stream-forks.sh
 shellcheck -x scripts/quadrant-stream scripts/system-info scripts/disk-info scripts/gpu-stats scripts/gpu-intel-paths.sh scripts/gpu-policy.sh scripts/process-sample scripts/process-net tests/*.sh
@@ -113,6 +115,7 @@ bash tests/qs-smoke.sh
 bash tests/qs-device-identity.sh
 bash tests/qs-gpu-power.sh
 bash tests/qs-gpu-review.sh
+bash tests/qs-nvidia.sh
 bash tests/qs-process-lifecycle.sh
 bash tests/qs-process-ui.sh
 bash tests/qs-process-icons.sh
@@ -201,7 +204,7 @@ height or covers a curve, including unknown and differently sized values.
 At 320/440 px, font size 18 and spacing scales 1/1.5/2, axes, time labels, duration controls and readouts
 stay inside the graph. Both load-patch modes run.
 
-`qs-bar-ui.sh` runs 57 native cases in each load-patch mode (56 on Omarchy 4.5,
+`qs-bar-ui.sh` runs 59 native cases in each load-patch mode (58 on Omarchy 4.5,
 which has no warning colour, so the warning case skips). Two actual widgets
 resolve the same synthetic service and histories, with no embedded Store or
 extra collectors. Checks cover all values through 100%, estimated GPU prefixes,
@@ -348,8 +351,10 @@ use `render-bar.sh` for synthetic bar captures. Do not publish live captures
 without reviewing process names, addresses, and device identifiers.
 
 Use `QUADRANT_RENDER_PALETTE=dark`, `light`, or `mono` for temporary palette
-fixtures in the render process. `QUADRANT_RENDER_EXPANDED=1` opens the full
-process view; `QUADRANT_RENDER_QUERY`, `QUADRANT_RENDER_WIDTH`, and
+fixtures in the render process. `QUADRANT_RENDER_EXPANDED=1` opens the full process view,
+`QUADRANT_RENDER_MEMBERS=1` opens the first matching group's member view, and
+`QUADRANT_RENDER_WAITS=1` hovers the Drives chart so synchronized system-wait
+readouts are visible; `QUADRANT_RENDER_QUERY`, `QUADRANT_RENDER_WIDTH`, and
 `QUADRANT_RENDER_HEIGHT` select a query and viewport for layout review.
 `QT_SCALE_FACTOR=1.25` or `2` exercises device scaling. These do not change the installed theme.
 The renderer uses isolated state and runtime directories, requires a fresh

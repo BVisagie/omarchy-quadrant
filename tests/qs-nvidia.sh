@@ -9,7 +9,7 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/tree"
-cp -r components scripts lib "$work/tree/"
+cp -R components scripts lib "$work/tree/"
 cp tests/qs/nvidia.qml "$work/tree/shell.qml"
 scripts="$work/tree/scripts"
 for helper in system-info disk-info hardware-info.py; do
@@ -67,7 +67,7 @@ for scenario in history cancel watchdog; do
   root="$work/$scenario"
   mkdir -p "$root/runtime" "$root/state" "$root/bus/pci/devices"
   chmod 700 "$root/runtime"
-  cp -r "$scripts/bus/pci/devices/0000:03:00.0" "$root/bus/pci/devices/"
+  cp -R "$scripts/bus/pci/devices/0000:03:00.0" "$root/bus/pci/devices/"
   power="$root/bus/pci/devices/0000:03:00.0/power"
   echo active > "$power/runtime_status"
   echo auto > "$power/control"

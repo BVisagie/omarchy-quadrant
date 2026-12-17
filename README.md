@@ -12,19 +12,23 @@ lists the processes behind the numbers.
 
 - Responsive cards put activity and processes side by side, with expandable
   details and a single-column layout on smaller screens.
-- CPU topology and per-core load, RAM composition and pressure, GPU
-  usage, drive throughput and mount capacity, and network traffic.
+- CPU topology and per-core load, RAM composition, GPU usage, drive
+  throughput, latency, queue depth and mount capacity, network traffic, and
+  system-wide CPU, memory and I/O waits (PSI).
 - Last-minute graphs and an hour of saved history, shared across monitors,
-  with labelled duration controls and optional aligned GPU or mirrored traffic plots.
-- Searchable CPU, memory, and disk I/O process groups, with memory sizes and member counts.
+  with labelled duration controls, aligned system-wait plots, and optional
+  aligned GPU or mirrored traffic/drive plots.
+- Searchable CPU, memory, and disk I/O process groups, with expandable
+  individual member lists (PID, short name, and metric) inside the same panel.
 - Per-process CPU, memory, disk I/O, TCP traffic, and GPU metrics where
   available; see [measurement sources and limits](docs/METRICS.md).
 - Independent bar segments, keyboard navigation, device pickers, and an
   inline settings view that follows the active Omarchy theme.
 - Optional minute trends beside bar values, with saved segment ordering.
 - Copy local addresses and MAC values, or open mounted volumes from the panel.
-- Hardware diagnostics with stable sensor pins, Celsius/Fahrenheit, readable
-  package watts, individual batteries/peripherals, and a conditional GPU inventory.
+- Hardware diagnostics with a consolidated live **Power overview** (including
+  opt-in GPU watts), stable sensor pins, Celsius/Fahrenheit, readable package
+  watts, cached peripheral battery sampling, and a conditional GPU inventory.
 
 <p align="center">
   <img src="docs/screenshots/bar.png" alt="Quadrant's default text bar with CPU, GPU, memory, and network segments" width="258">
