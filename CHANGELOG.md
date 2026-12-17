@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.0 — 2026-12-17
 
 ### Added
 
@@ -21,7 +21,8 @@
 - **NVIDIA power-aware polling**: serialized `gpu-nvidia.py` passes separate
   summary queries (bar and Hardware power opt-in) from compute-process detail
   queries (visible GPU tab only), inspect runtime PM metadata across all NVIDIA
-  display/3D PCI devices before each vendor call, enforce a bounded quiet
+  display/3D PCI devices (including 32-bit PCI domains such as Intel VMD) before
+  each vendor call, enforce a bounded quiet
   period derived from `autosuspend_delay_ms` (capped at 60 s) using Linux boot
   time, and record GPU history only at actual acquisitions.
 - **Peripheral battery caching**: **Hardware** reuses successful `scope=Device`
@@ -44,6 +45,18 @@
   pressure labels with the paired **System waits** legend.
 - Retired the unused `mem.p` field from newly written history buckets while
   keeping older v1/v2 history files readable.
+- Normalized panel typography onto Omarchy's named font tokens (`heading` for
+  headline readouts, `body` bold for card titles, `bodySmall` for stat,
+  process, and action rows, and `caption` for notes, sub-headers, charts, and
+  inline controls).
+- Added optional muted secondary notes to stat rows (used for power overview
+  entries, sensor status lines, peripheral battery status, and swap paths or
+  algorithms) and top-aligned labels against wrapped multi-line values.
+- Split the GPU **Device** card's junction temperature into its own
+  **Junction** row and moved the separate detail-sensor freshness timestamp to
+  a single shared `last read` footer line naming only the visible detail-only
+  fields, instead of repeating it inline on **Temperature** and
+  **Memory clock**.
 
 ### Fixed
 
@@ -54,6 +67,9 @@
 - `Sampler` now waits for both process exit and stdout completion (`settled`)
   before reporting serialized collectors idle, avoiding an early launch race
   during concurrent `gpu-stats list` refreshes.
+- Hovering a process row no longer leaves its highlight and tooltip stuck after
+  moving the pointer away from the list, into the scrollbar, or when hiding the
+  tab (such as opening settings); keyboard-owned selection stays intact.
 
 ## 1.3.1 — 2026-12-14
 
