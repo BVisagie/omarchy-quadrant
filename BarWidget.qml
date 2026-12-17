@@ -198,9 +198,10 @@ BarWidget {
   readonly property string cpuValueText: cpuPct ? Model.formatPct(cpuPct.nonIdle) : "--"
   readonly property string memValueText: memComp ? Model.formatPct(memComp.usedPct) : "--"
   readonly property string gpuValueText: {
-    if (store && store.gpu && store.gpu.vendor === "amd" && store.gpuCollectionText !== undefined) {
-      if (store.amdCollectionState === "sleeping") return "zz"
-      if (store.amdCollectionState !== "fresh") return "--"
+    if (gpu && store && store.gpuCollectionText !== undefined) {
+      var state = gpu.vendor === "nvidia" ? store.nvidiaCollectionState : gpu.vendor === "amd" ? store.amdCollectionState : "fresh"
+      if (state === "sleeping") return "zz"
+      if (state !== "fresh") return "--"
     }
     if (!gpuDisplay) return "--"
     return (gpuDisplay.estimated ? "~" : "") + Model.formatPct(gpuDisplay.pct)
@@ -212,7 +213,7 @@ BarWidget {
 
   // ---- per-segment tooltips ----------------------------------------------
   function readingTooltipFor(metric) {
-    if (!streamLive) return "Quadrant: sampler offline"
+    if (!streamLive && !(metric === "gpu" && gpu && gpu.vendor === "nvidia")) return "Quadrant: sampler offline"
     if (metric === "cpu") return Model.cpuBarTooltip(cpuPct)
     if (metric === "gpu") return (gpuDisplay ? "GPU " + Model.formatPct(gpuDisplay.pct) + (gpuDisplay.estimated ? " (frequency estimate)" : "") : "GPU --")
       + (store && store.gpuCollectionText ? " · " + store.gpuCollectionText : "")
@@ -536,7 +537,8 @@ BarWidget {
         metric: cell.metric
         color: cell.metric === "net" ? cell.downColor : cell.valueColor
         secondaryColor: cell.upColor
-        gapSeconds: Model.graphGapSeconds(root.store ? root.store.barIntervalMs / 1000 : 1, false)
+        gapSeconds: Model.graphGapSeconds(root.store
+          ? (cell.metric === "gpu" && root.store.gpuIntervalMs || root.store.barIntervalMs) / 1000 : 1, false)
       }
     }
     Item {

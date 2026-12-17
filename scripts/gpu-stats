@@ -21,7 +21,7 @@
 #       Every file is treated as optional — amdgpu file availability varies
 #       by kernel and ASIC.
 #
-#   gpu-stats sample nvidia <PCI address or index>
+#   gpu-stats sample nvidia <PCI address or 0> summary|detail [not-before boot ms]
 #       Emit raw `nvidia-smi --query-gpu=... --format=csv,noheader,nounits`
 #       output as the payload (row-capped, timeout-bounded). Runs only on
 #       demand from the panel/segment, never from the 1 Hz stream.
@@ -332,39 +332,10 @@ cmd_sample_intel() {
 }
 
 cmd_sample_nvidia() {
-  local index=$1
-  local SMI TIMEOUT_BIN AWK_BIN payload
+  local SMI py
   SMI=$(resolve_bin nvidia-smi) || fail "nvidia-smi not found"
-  TIMEOUT_BIN=$(resolve_bin timeout) || fail "timeout not found"
-  local awk_name=${QUADRANT_AWK:-awk}
-  [[ $awk_name =~ ^[A-Za-z0-9._+-]+$ ]] || fail "bad awk name"
-  AWK_BIN=$(resolve_bin "$awk_name") || fail "awk not found"
-  local -a select=()
-  [[ -n $index ]] && select=(-i "$index")
-  # Row cap via awk (drains stdin, no SIGPIPE); timeout bounds a hung driver.
-  if ! payload=$("$TIMEOUT_BIN" 2 "$SMI" "${select[@]}" \
-      --query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,clocks.gr,clocks.mem \
-      --format=csv,noheader,nounits 2>/dev/null | "$AWK_BIN" 'NR <= 8'); then
-    fail "nvidia-smi failed or timed out"
-  fi
-  [[ -n $payload ]] || fail "nvidia-smi returned no rows"
-  # Per-process VRAM (compute apps). nvidia-smi gives pid and memory only;
-  # comm comes from /proc with builtin reads, so a hostile name travels as
-  # a jq --arg string like everything else.
-  local apps="" line pid mem comm
-  if apps_raw=$("$TIMEOUT_BIN" 2 "$SMI" "${select[@]}" \
-      --query-compute-apps=pid,used_memory --format=csv,noheader,nounits 2>/dev/null | "$AWK_BIN" 'NR <= 32'); then
-    while IFS= read -r line; do
-      pid=${line%%,*}; pid=${pid//[[:space:]]/}
-      mem=${line#*,}; mem=${mem//[[:space:]]/}
-      [[ $pid =~ ^[0-9]+$ && $mem =~ ^[0-9]+$ ]] || continue
-      comm=""
-      [[ -r /proc/$pid/comm ]] && IFS= read -r comm < "/proc/$pid/comm"
-      apps+="$pid"$'\t'"$mem"$'\t'"${comm//$'\t'/ }"$'\n'
-    done <<< "$apps_raw"
-  fi
-  "$JQ" -cn --arg ts "$EPOCHREALTIME" --arg payload "$payload" --arg apps "$apps" \
-    '{ok:true, ts:($ts|tonumber), vendor:"nvidia", memoryClock:true, payload:$payload, apps:$apps}'
+  py=$(resolve_bin python3) || fail "python3 not found"
+  exec "$py" -I "$SCRIPT_DIR/gpu-nvidia.py" "$SMI" "$1" "$2" "${3:-0}"
 }
 
 case ${1:-} in
@@ -382,7 +353,8 @@ case ${1:-} in
           || fail "bad device path for sample"
         ;;
       nvidia)
-        [[ $target =~ ^[0-9]{0,5}$ || $target =~ ^[0-9a-f]{4}:[0-9a-f]{2}:[01][0-9a-f]\.[0-7]$ ]] || fail "bad nvidia target"
+        [[ $target == 0 || $target =~ ^[0-9a-f]{4}:[0-9a-f]{2}:[01][0-9a-f]\.[0-7]$ ]] || fail "bad nvidia target"
+        [[ $# -ge 4 && $# -le 5 && $4 =~ ^(summary|detail)$ && ${5-0} =~ ^[0-9]{1,15}$ ]] || fail "bad nvidia request"
         ;;
       *) fail "usage: gpu-stats sample amd|intel|nvidia <path|index>" ;;
     esac

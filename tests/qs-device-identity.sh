@@ -51,7 +51,10 @@ else
   while [[ ! -e $QUADRANT_TEST_GPU_GATE ]]; do sleep 0.05; done
   sleep 0.5
   if [[ $2 == nvidia ]]; then
-    printf '%s\n' '{"ok":true,"vendor":"nvidia","payload":"0,Test GPU,42,1,2,30,10,500"}'
+    [[ $4 == detail ]]
+    read -r up _ < /proc/uptime
+    mono=${up/./}0
+    printf '{"ok":true,"vendor":"nvidia","state":"fresh","monoMs":%s,"nextMs":%s,"quietMs":0,"acquiredMs":%s,"ts":%s,"payload":"0,Test GPU,42,1,2,30,10,500","apps":""}\n' "$mono" "$mono" "$mono" "$EPOCHREALTIME"
   else
     printf '%s\n' '{"ok":true,"vendor":"amd","payload":"gpu_busy_percent=55"}'
   fi

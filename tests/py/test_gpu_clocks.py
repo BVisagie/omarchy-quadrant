@@ -2,12 +2,11 @@
 import json
 import os
 from pathlib import Path
-import shlex
 import subprocess
 import tempfile
 import unittest
 
-from .helpers import SCRIPTS
+from .helpers import SCRIPTS, nvidia_fixture
 
 
 class GpuClocks(unittest.TestCase):
@@ -46,14 +45,9 @@ class GpuClocks(unittest.TestCase):
                             " p.write_text(json.dumps(sys.argv[1:]))\n"
                             " print('0, NVIDIA Model, Laptop, 12, 1024, 8192, 50, 35, 1800, N/A')\n")
             stub.chmod(0o755)
-            source = (Path(SCRIPTS) / "gpu-stats").read_text()
-            assignment = 'SMI=$(resolve_bin nvidia-smi) || fail "nvidia-smi not found"'
-            self.assertEqual(source.count(assignment), 1)
-            helper = root / "gpu-stats"
-            helper.write_text(source.replace(assignment, "SMI=" + shlex.quote(str(stub)), 1))
-            helper.chmod(0o755)
-            (root / "gpu-intel-paths.sh").write_text((Path(SCRIPTS) / "gpu-intel-paths.sh").read_text())
-            result = subprocess.run([str(helper), "sample", "nvidia", "0000:03:00.0"], capture_output=True, text=True, timeout=5)
+            helper = nvidia_fixture(root, stub)
+            result = subprocess.run([str(helper), "sample", "nvidia", "0000:03:00.0", "summary"],
+                                    env=dict(os.environ, QUADRANT_SYS_PATH=str(root)), capture_output=True, text=True, timeout=5)
             self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
             data = json.loads(result.stdout)
             self.assertTrue(data["memoryClock"])

@@ -24,7 +24,6 @@ Item {
   readonly property string detailAge: model ? String(model.gpuDetailAge || "") : ""
   readonly property bool held: vendor === "amd" && model && model.amdCollectionState !== undefined && model.amdCollectionState !== "fresh"
   readonly property var display: model ? model.gpuDisplay : null
-  readonly property string nvidiaError: model ? model.nvidiaError : ""
   readonly property var gpuInfo: gpu
   readonly property var pal: Model.seriesPalette(String(Commons.Color.accent), String(Commons.Color.urgent), String(Commons.Color.foreground), String(Commons.Color.background))
 
@@ -142,17 +141,6 @@ Item {
       onChanged: function (value) { if (root.model) root.model.selectGpu(value) }
     }
 
-    Text {
-      textFormat: Text.PlainText
-      visible: root.nvidiaError !== ""
-      text: root.nvidiaError
-      color: Commons.Color.urgent
-      font.family: Commons.Style.font.family
-      font.pixelSize: Commons.Style.font.caption
-      width: parent.width
-      wrapMode: Text.WordWrap
-    }
-
     Components.AdaptiveColumns {
       objectName: "resourceColumns"
       width: parent.width
@@ -175,7 +163,7 @@ Item {
             finePoints: root.model ? root.model.gpuHistory : []
             longPoints: root.model ? root.model.gpuLong : []
             longWindow: root.longWindow
-            sampleSeconds: root.model ? root.model.barIntervalMs / 1000 : 1
+            sampleSeconds: root.model ? (root.model.gpuIntervalMs || root.model.barIntervalMs) / 1000 : 1
             graphLayout: root.model && root.model.cfg ? root.model.cfg.gpuGraphLayout : "overlay"
             fixedMax: 100
             fields: {
@@ -221,7 +209,11 @@ Item {
             rows: root.rows
             valueHeader: root.vendor === "nvidia" ? "VRAM" : "GPU"
             showSparkline: false
-            emptyText: root.active ? "No process is using the GPU" : "Open this tab to sample processes"
+            emptyText: !root.active ? "Open this tab to sample processes"
+              : root.vendor !== "nvidia" ? "No process is using the GPU"
+              : root.model.nvidiaDetailReady ? "No NVIDIA compute processes"
+              : root.model.nvidiaCollectionState === "fresh" || root.model.nvidiaCollectionState === "waiting"
+                ? "Compute processes pending the next reading" : "Compute processes unavailable"
             errorText: ""
           }
 
