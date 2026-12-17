@@ -239,3 +239,27 @@ test("GPU memory clocks have a distinct source and never derive from core clocks
   assert.equal(rows[0].clockMhz, 1800); assert.equal(rows[0].memoryClockMhz, 7001);
   assert.equal(Model.parseNvidiaCsv("0, NVIDIA, 0, 0, 8192, 50, 5, 0, N/A\n", 8, true)[0].memoryClockMhz, null);
 });
+
+test("peripheral retries preserve the original expiry and prune replaced identities", () => {
+  const id = "battery:" + "a".repeat(64);
+  const replacement = "battery:" + "b".repeat(64);
+  const row = { id, scope: "Device", chargePct: 0, bootMs: 100, sampleState: "read" };
+  function reconcile(cache, battery, mode = "sample") {
+    return Model.reconcilePeripherals(cache, Model.parseHardware({ ...sample(0, 0), mode, batteries: [battery] }));
+  }
+  const first = reconcile({}, row);
+  assert.deepEqual(Model.peripheralSkips(first.cache), [id + "@100@600100"]);
+  const failed = reconcile(first.cache, { ...row, chargePct: null, bootMs: 590100, sampleState: "failed" });
+  assert.equal(failed.batteries[0].chargePct, 0);
+  assert.equal(failed.batteries[0].retainedAgeS, 590);
+  assert.deepEqual(Model.peripheralSkips(failed.cache), [id + "@590100@620100"]);
+  const skipped = { ...row, chargePct: null, sampleState: "skipped" };
+  const last = reconcile(failed.cache, { ...skipped, bootMs: 600099 });
+  assert.equal(last.batteries[0].retainedAgeS, 599);
+  assert.equal(reconcile(last.cache, { ...skipped, bootMs: 600100 }).batteries[0].chargePct, null);
+  assert.deepEqual(reconcile(last.cache, { ...row, id: replacement }, "list").cache, {});
+  assert.deepEqual(reconcile(last.cache, { ...row, scope: "System" }).cache, {});
+  assert.deepEqual(reconcile(last.cache, { ...row, id: "../mouse" }).cache, {});
+  assert.deepEqual(reconcile(first.cache, { ...skipped, bootMs: 99 }).cache, {});
+  assert.deepEqual(Model.peripheralSkips(first.cache), [id + "@100@600100"]);
+});

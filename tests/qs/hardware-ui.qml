@@ -499,6 +499,49 @@ ShellRoot {
       wait(650); equal(records().length, count, "CPU without package counters adds no hardware polls")
       store.clearViewer("no-package")
     }
+    function test_peripheral_cache_survives_viewer_churn_and_expires_on_boot_time() {
+      var store = realStore()
+      store.settingsRaw = { panelIntervalMs: 30000 }
+      var sampler = findChild(store, "hardwareSampler")
+      var open = { open: true, hardwareTab: true }
+      function sample(clock, charge, expected, method) {
+        state({ clock: clock, charge: charge })
+        if (method === "refresh") store.refreshHardwareDetails()
+        else if (method === "open") store.setViewer("one", open)
+        else store.pollHardware()
+        tryCompare(sampler, "running", false)
+        tryVerify(function () {
+          return store.hardwareReadings && store.hardwareReadings.batteries[0].bootMs === clock
+        })
+        var rows = store.hardwareReadings.batteries
+        equal(rows[0].sampleState, "read")
+        equal(rows[1].sampleState, expected)
+        return rows[1]
+      }
+      equal(sample(1000, 0, "read", "open").chargePct, 0)
+      store.setViewer("two", open)
+      equal(sample(2000, 24, "skipped").chargePct, 0)
+      store.clearViewer("one")
+      var failed = sample(590000, null, "failed", "refresh")
+      equal(failed.chargePct, 0); equal(failed.retainedAgeS, 589)
+      equal(sample(601000, 20, "skipped").chargePct, null, "failed refresh cannot extend the good value")
+      equal(sample(620000, 20, "read").chargePct, 20)
+      store.setViewer("two", { open: false, hardwareTab: true })
+      equal(store.hardwareReadings, null)
+      equal(sample(621000, 21, "skipped", "open").chargePct, 20)
+      store.clearViewer("one")
+      equal(sample(1220000, 40, "read", "open").chargePct, 40)
+      equal(sample(100, 50, "read").chargePct, 50)
+      state({ clock: 200, present: false })
+      store.pollHardware()
+      tryVerify(function () { return Object.keys(store.peripheralCache).length === 0 })
+      equal(sample(300, 60, "read").chargePct, 60)
+      store.clearViewer("one")
+      store.refreshHardwareDetails()
+      tryCompare(sampler, "running", false)
+      equal(sample(400, 70, "read", "open").chargePct, 70)
+      store.clearViewer("one")
+    }
     function test_package_labels_and_separate_memory_clocks_reach_cpu_and_gpu() {
       var store = realStore()
       store.settingsRaw = Object.assign({}, store.settingsRaw, { temperatureUnit: "fahrenheit" })
@@ -561,6 +604,7 @@ ShellRoot {
       store.clearViewer("late")
       tryCompare(sampler, "running", false)
       equal(store.hardwareReadings, null); equal(store.energyPrevious, null)
+      equal(Object.keys(store.peripheralCache).length, 0)
       state({ marker: 36 })
       store.setViewer("new", { open: true, hardwareTab: true })
       store.refreshHardwareDetails(); store.refreshHardwareDetails()

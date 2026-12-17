@@ -1079,6 +1079,8 @@ Item {
   // only visible Hardware details or CPU package watts request live reads.
   property var hardwareInventory: null
   property var hardwareReadings: null
+  property var peripheralCache: ({})
+  property bool refreshPeripherals: false
   property var packageReadings: []
   property var energyPrevious: null
   property bool hardwareReady: false
@@ -1117,6 +1119,7 @@ Item {
   }
   function refreshHardwareDetails() {
     hardwareGeneration++
+    refreshPeripherals = true
     hardwareInventoryPending = true
     hardwarePollPending = hardwareWanted
     energyPrevious = null
@@ -1149,7 +1152,11 @@ Item {
       return
     }
     if (mode !== "power") {
+      var result = Model.reconcilePeripherals(peripheralCache, data)
+      peripheralCache = result.cache
+      if (mode === "sample") refreshPeripherals = false
       hardwareInventory = Model.hardwareInventory(data)
+      data.batteries = result.batteries
       hardwareInventoryError = ""
       hardwareReady = true
     }
@@ -1172,13 +1179,13 @@ Item {
     interval: store.panelIntervalMs
     running: store.hardwareWanted
     repeat: true
-    triggeredOnStart: true
     onTriggered: store.pollHardware()
   }
   Components.Sampler {
     id: hardwareProc
     objectName: "hardwareSampler"
-    command: ["python3", store.hardwareInfoScript, store.hardwareCommandMode]
+    command: ["python3", store.hardwareInfoScript, store.hardwareCommandMode].concat(
+      store.hardwareCommandMode === "sample" && !store.refreshPeripherals ? Model.peripheralSkips(store.peripheralCache) : [])
     context: store.hardwareContext(store.hardwareCommandMode)
     onSettled: Qt.callLater(store.startHardwareRequest)
     onResult: function (text) {

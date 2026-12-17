@@ -177,7 +177,27 @@ def packages(root, sample, coverage=None):
     return [candidates[key][1] for key in sorted(candidates, key=natural_key)[:MAX_PACKAGES]], len(candidates) > MAX_PACKAGES
 
 
-def batteries(root, sample, coverage=None):
+def boot_ms():
+    return time.clock_gettime_ns(time.CLOCK_BOOTTIME) // 1_000_000
+
+
+def skip_windows(args):
+    """Only hashes and bounded boot-time windows, never device paths."""
+    if len(args) > MAX_BATTERIES:
+        raise ValueError
+    windows = {}
+    for arg in args:
+        match = re.fullmatch(r"(battery:[a-f0-9]{64})@([0-9]{1,16})@([0-9]{1,16})", arg)
+        if not match:
+            raise ValueError
+        key, start, end = match[1], int(match[2]), int(match[3])
+        if key in windows or end > MAX_SAFE_INT or end - start not in (30_000, 600_000):
+            raise ValueError
+        windows[key] = (start, end)
+    return windows
+
+
+def batteries(root, sample, coverage=None, skip=None):
     out = []
     truncated = False
     for path in entries(root / "class/power_supply", coverage=coverage):
@@ -202,6 +222,13 @@ def batteries(root, sample, coverage=None):
                "cycles": None, "powerW": None, "powerEstimated": False,
                "fullWh": None, "designWh": None, "fullAh": None, "designAh": None}
         if sample:
+            stamp = boot_ms()
+            row["bootMs"] = stamp
+            window = skip.get(row["id"]) if skip and scope == "Device" else None
+            if window and window[0] <= stamp < window[1]:
+                row["sampleState"] = "skipped"
+                out.append(row)
+                continue
             row["status"] = text(path / "status", 32) or "Unavailable"
             row["chargePct"], _ = number(path / "capacity", maximum=100)
             row["cycles"], _ = number(path / "cycle_count", maximum=1000000)
@@ -228,15 +255,16 @@ def batteries(root, sample, coverage=None):
                     now, _ = number(path / (unit + "_now"), maximum=full)
                     if now is not None:
                         row["chargePct"] = 100 * now / full
+            row["sampleState"] = "read" if row["chargePct"] is not None else "failed"
         out.append(row)
     return out, truncated
 
 
-def snapshot(root, mode):
+def snapshot(root, mode, skip=None):
     root = root.resolve()
     coverage = {"truncated": False}
     sensor_rows, sensor_cap = sensors(root, mode == "sample", coverage) if mode != "power" else ([], False)
-    battery_rows, battery_cap = batteries(root, mode == "sample", coverage) if mode != "power" else ([], False)
+    battery_rows, battery_cap = batteries(root, mode == "sample", coverage, skip) if mode != "power" else ([], False)
     package_rows, package_cap = packages(root, mode != "list", coverage)
     return {"ok": True, "mode": mode, "monotonicS": time.monotonic(),
             "sensors": sensor_rows, "packages": package_rows, "batteries": battery_rows,
@@ -244,12 +272,12 @@ def snapshot(root, mode):
 
 
 def main():
-    mode = sys.argv[1] if len(sys.argv) == 2 else ""
-    if mode not in {"list", "power", "sample"}:
+    mode = sys.argv[1] if len(sys.argv) >= 2 else ""
+    if mode not in {"list", "power", "sample"} or (mode != "sample" and len(sys.argv) != 2):
         print(json.dumps({"ok": False, "error": "Expected list, power, or sample"}))
         return 1
     try:
-        print(json.dumps(snapshot(Path(os.environ.get("QUADRANT_SYS_PATH", "/sys")), mode),
+        print(json.dumps(snapshot(Path(os.environ.get("QUADRANT_SYS_PATH", "/sys")), mode, skip_windows(sys.argv[2:])),
                          ensure_ascii=True, allow_nan=False))
         return 0
     except (OSError, ValueError):

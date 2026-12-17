@@ -126,6 +126,16 @@ Before a battery sample arrives, its status says **Waiting for a reading…**.
 A sampled battery without charge reports **Charge unavailable**, followed by
 its status when present. A reported 0% remains a real charge reading.
 
+While Hardware is visible, each sample checks presence and identity and reads
+system batteries. For a peripheral, the shared Store reuses a successful
+charge reading for ten minutes. Missing charge retries after 30 seconds.
+**R** forces a fresh attempt on the next visible sample. If that attempt
+fails, the previous reading shows its age and expires on its original
+schedule. The helper checks deadlines against Linux boot time, including
+suspend, just before reading each peripheral. Removed devices leave the cache
+and new identities are read immediately. This cache survives closing Hardware
+in memory only, with no background battery polls.
+
 The existing GPU selectors already choose a live card. **Graphics inventory**
 adds role and PCI identity across cards, including known-vendor devices that
 the existing telemetry gate excludes. **Details** opens the existing CPU iGPU
@@ -150,8 +160,8 @@ walk hwmon or batteries; CPU with absent or unreadable package counters adds
 no hardware polls. Closing the last relevant viewer stops polling and clears
 rates/baselines. A helper already running can finish, but
 its result is discarded after a visibility, mode, or refresh generation change.
-Refresh and timer requests coalesce behind the active helper. Settings retains
-the underlying tab's viewer flag, consistent with other detail collectors.
+Refresh and timer requests coalesce behind the active helper. Settings and screen lock
+remove the affected panel from demand.
 
 Discovery caps at 128 sensors, 16 batteries, 16 packages, and 512 entries per
 directory. Reaching a bound produces a visible truncation note. Identity and

@@ -198,6 +198,7 @@ Item {
               readonly property var reading: root.batteryValues[modelData.id] || null
               readonly property bool peripheral: modelData.scope === "Device"
               readonly property string statusText: !reading ? "Waiting for a reading…"
+                : typeof reading.retainedAgeS === "number" ? "Refresh failed · last read " + reading.retainedAgeS + "s ago"
                 : [reading.chargePct === null ? "Charge unavailable" : "", reading.status].filter(Boolean).join(" · ")
               width: parent.width
               spacing: Commons.Style.space(8)

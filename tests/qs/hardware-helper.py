@@ -21,7 +21,17 @@ if state.get("packageDenied"):
         return (None, "Permission denied") if Path(path).name in {"energy_uj", "max_energy_range_uj"} else read_number(path, *args, **kwargs)
     collector.os.access = denied_access
     collector.number = denied_number
-data = collector.snapshot(Path(os.environ["QUADRANT_SYS_PATH"]), mode)
+if "clock" in state:
+    collector.boot_ms = lambda: state["clock"]
+    original = collector.number
+    def controlled(path, *args, **kwargs):
+        if path.parent.name == "mouse" and path.name == "capacity":
+            return state.get("charge"), ""
+        if path.parent.name == "mouse" and path.name == "present":
+            return int(state.get("present", True)), ""
+        return original(path, *args, **kwargs)
+    collector.number = controlled
+data = collector.snapshot(Path(os.environ["QUADRANT_SYS_PATH"]), mode, collector.skip_windows(sys.argv[2:]))
 with open(os.environ["QUADRANT_TEST_HARDWARE_REQUESTS"], "a") as stream:
     stream.write(json.dumps({"mode": mode, "marker": state.get("marker"), "delay": state.get("delay", 0)}) + "\n")
 if "marker" in state and mode == "sample":

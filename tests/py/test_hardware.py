@@ -232,6 +232,53 @@ class Hardware(unittest.TestCase):
         self.assertIsNone(rows["mouse"]["healthPct"])
         self.assertIsNone(rows["mouse"]["powerW"])
 
+    def test_peripheral_windows_skip_only_telemetry_at_read_time(self):
+        self.battery(capacity=60)
+        self.battery("absent", present=0)
+        mouse = self.battery("mouse", scope="Device", capacity=0)
+        self.battery("pen", scope="Device")
+        rows = hardware.snapshot(self.root, "list")["batteries"]
+        self.assertEqual([r["name"] for r in rows], ["BAT0", "mouse", "pen"])
+        windows = hardware.skip_windows([r["id"] + "@1000@601000" for r in rows])
+        opened = []
+        original_open = Path.open
+
+        def track(path, *args, **kwargs):
+            opened.append((path.parent.name, path.name))
+            return original_open(path, *args, **kwargs)
+
+        with patch.object(Path, "open", track), patch.object(hardware, "boot_ms", side_effect=[1000, 600999, 601000]):
+            system, skipped, expired = hardware.snapshot(self.root, "sample", windows)["batteries"]
+        self.assertEqual(system["chargePct"], 60)
+        self.assertEqual(skipped["sampleState"], "skipped")
+        self.assertEqual(expired["sampleState"], "failed")
+        self.assertEqual({field for name, field in opened if name == "absent"}, {"type", "present"})
+        metadata = {"type", "present", "scope", "model_name", "serial_number", "manufacturer"}
+        self.assertEqual({field for name, field in opened if name == "mouse"}, metadata)
+        self.assertIn(("pen", "capacity"), opened)
+        with patch.object(hardware, "boot_ms", return_value=999):
+            reset = hardware.snapshot(self.root, "sample", windows)["batteries"][1]
+        self.assertEqual((reset["sampleState"], reset["chargePct"]), ("read", 0))
+        self.write(mouse / "serial_number", "replacement")
+        with patch.object(hardware, "boot_ms", return_value=2000):
+            replacement = hardware.snapshot(self.root, "sample", windows)["batteries"][1]
+        self.assertEqual(replacement["sampleState"], "read")
+        self.assertNotEqual(replacement["id"], skipped["id"])
+
+    def test_skip_arguments_are_bounded_and_only_for_sample(self):
+        key = "battery:" + "a" * 64
+        valid = key + "@0@30000"
+        self.assertEqual(hardware.skip_windows([valid]), {key: (0, 30000)})
+        for args in [["/sys/BAT0@0@30000"], [valid, valid], [key + "@0@600001"],
+                     [key + "@-1@29999"], [key + "@0@99999999999999999"],
+                     [f"battery:{i:064x}@0@30000" for i in range(17)]]:
+            with self.assertRaises(ValueError):
+                hardware.skip_windows(args)
+        for mode in ["list", "power"]:
+            result = subprocess.run([os.sys.executable, str(Path(SCRIPTS) / "hardware-info.py"), mode, valid],
+                                    capture_output=True, text=True, timeout=3)
+            self.assertNotEqual(result.returncode, 0)
+
     def test_mismatched_or_malformed_battery_units_remain_unavailable(self):
         self.battery(energy_full=50000000, charge_full_design=6000000, capacity="N/A", power_now="bad", voltage_now=12000000)
         row = hardware.snapshot(self.root, "sample")["batteries"][0]
