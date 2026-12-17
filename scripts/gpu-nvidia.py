@@ -10,6 +10,9 @@ import sys
 import time
 
 PCI = re.compile(r"[0-9a-f]{4}:[0-9a-f]{2}:[01][0-9a-f]\.[0-7]")
+# Linux formats pci_domain_nr with %04x, so 32-bit domains (e.g. Intel VMD
+# 10000:e0:*) exceed four hex digits.
+PCI_SCAN = re.compile(r"[0-9a-f]{4,8}:[0-9a-f]{2}:[01][0-9a-f]\.[0-7]")
 SUMMARY = "--query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,clocks.gr,clocks.mem"
 DETAIL = "--query-compute-apps=pid,used_memory"
 
@@ -50,7 +53,7 @@ def inventory(root):
     cards = {}
     with os.scandir(root / "bus/pci/devices") as entries:
         for i, entry in enumerate(entries):
-            if i >= 1024 or not PCI.fullmatch(entry.name):
+            if i >= 1024 or not PCI_SCAN.fullmatch(entry.name):
                 raise ValueError
             dev = Path(entry.path)
             vendor = attribute(dev / "vendor")

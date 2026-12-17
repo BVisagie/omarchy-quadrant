@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -91,6 +92,10 @@ else:
         self.assertEqual(len(self.calls.read_text().splitlines()), 2)
 
     def test_no_query_for_suppression_or_incomplete_scans(self):
+        vmd = self.devices / "10000:e0:1d.0"
+        vmd.mkdir(parents=True)
+        (vmd / "vendor").write_text("0x8086\n")
+        (vmd / "class").write_text("0x010802\n")
         self.card(OTHER, status="suspended", kind="0x040300")  # HDMI audio
         for status, state in [("suspended", "sleeping"), ("resuming", "transitioning"),
                               ("suspending", "transitioning"), ("nonsense", "invalid")]:
@@ -99,6 +104,14 @@ else:
         self.card(control="unknown")
         self.assertEqual(self.request()["state"], "invalid")
         self.card()
+        self.assertEqual(helper.policy(self.root, SLOT)[0], "eligible")
+        peer = self.card("10000:e1:00.0", status="suspended")
+        self.assertEqual(self.request()["state"], "blocked")
+        shutil.rmtree(peer.parent)
+        bad = self.devices / "100000000:00:00.0"
+        bad.mkdir()
+        self.assertEqual(self.request()["state"], "incomplete")
+        bad.rmdir()
         peer = self.card(OTHER, status="suspended")
         self.assertEqual(self.request()["state"], "blocked")
         (peer / "runtime_status").unlink()
