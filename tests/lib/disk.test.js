@@ -185,3 +185,38 @@ test("parseDiskUsage and mergeDiskUsage refresh mounts and temperatures only", (
   assert.equal(Model.mergeDiskUsage(null, usage), null);
   assert.equal(Model.mergeDiskUsage(info, null), info);
 });
+
+test("equally busy drives can have very different request time and queue depth", () => {
+  const before = Model.parseDiskstats("8 0 sda 0 0 0 0 0 0 0 0 0 0 0");
+  for (const ms of [5, 50]) {
+    const after = Model.parseDiskstats(`8 0 sda 80 0 640 ${ms * 80} 20 0 160 ${ms * 20} 0 500 ${ms * 100}`);
+    const [rate] = Model.diskRates(before, Model.parseStreamDisk(after), 1);
+    assert.equal(rate.utilPct, 50);
+    assert.equal(rate.requestMs, ms);
+    assert.equal(rate.outstanding, ms / 10);
+    assert.equal(rate.readBps + rate.writeBps, 400 * 1024);
+  }
+});
+
+test("drive timing counters are independent, reset-safe and optional", () => {
+  const d = { n: "sda", rd: 8, rs: 80, wr: 2, ws: 20, rt: 40, wt: 10, weighted: 50 };
+  const measure = (patch, dt = 1) => Model.diskRates([d], Model.parseStreamDisk([{ ...d, ...patch }]), dt)[0];
+  assert.equal(measure({}).requestMs, null);
+  assert.equal(measure({}).outstanding, 0);
+  assert.equal(measure({weighted: 550}, 0.25).outstanding, 2);
+  assert.equal(measure({weighted: 60050}, 60).outstanding, 1);
+  assert.equal(measure({rd: 7, wr: 8}).requestMs, null);
+  assert.equal(measure({rd: 9, rt: 39, wt: 15}).requestMs, null);
+  assert.equal(measure({rd: 9, rt: 40, weighted: 2}).requestMs, 0);
+  assert.equal(measure({rd: 9, rt: 40, weighted: 2}).outstanding, null);
+  for (const bad of [null, undefined, -1, 1.2, false, "1e2", Number.MAX_SAFE_INTEGER + 1]) {
+    const rate = measure({rt: bad, rd: 9, rs: 82, weighted: 1050});
+    assert.equal(rate.requestMs, null);
+    assert.equal(rate.outstanding, 1);
+    assert.equal(rate.readBps, 1024);
+    assert.equal(measure({rd: bad}), undefined);
+  }
+  assert.equal(Model.diskRates([], [d], 1)[0].requestMs, null);
+  assert.equal(Model.diskRates([{ ...d, rt: "100", rd: 8 }], [{ ...d, rt: "9", rd: 9 }], 1)[0].requestMs, null);
+  assert.equal(measure({}, Infinity), undefined);
+});

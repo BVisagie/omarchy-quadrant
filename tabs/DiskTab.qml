@@ -170,11 +170,22 @@ Item {
 
           Components.StatRow { width: parent.width; wrapValue: true; label: "Busy"; value: root.rates ? Model.formatPct(root.rates.utilPct) : "--" }
 
+          Components.StatRow {
+            width: parent.width; wrapValue: true
+            label: "Mean read/write time"
+            value: root.rates && typeof root.rates.requestMs === "number" ? root.rates.requestMs.toFixed(2) + " ms" : "--"
+          }
+
           Components.StatRow { width: parent.width; wrapValue: true; label: "Temperature"; value: root.diskDetail || "--" }
 
           Components.Disclosure {
             width: parent.width
             title: "I/O details"
+            Components.StatRow {
+              width: parent.width; wrapValue: true
+              label: "Average outstanding I/O"
+              value: root.rates && typeof root.rates.outstanding === "number" ? root.rates.outstanding.toFixed(2) : "--"
+            }
             Components.StatRow { width: parent.width; wrapValue: true; label: "IOPS r/w"; value: root.rates ? String(Math.round(root.rates.readIops)) + " / " + String(Math.round(root.rates.writeIops)) : "--" }
           }
         },

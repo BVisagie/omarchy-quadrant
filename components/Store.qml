@@ -649,7 +649,8 @@ Item {
     resetNetRows()
     if (netSampleWanted) pollNet()
   }
-  onEffectiveDiskChanged: diskRates = null
+  onDiskRuntimeKeyChanged: { diskRates = null; prevDiskTarget = "" }
+  onStreamLiveChanged: if (!streamLive) { prevDiskCounters = null; diskRates = null }
   onDiskIdentityChanged: {
     if (!diskIdentity) return
     if (diskSeriesIdentity !== diskIdentity) { diskHistory = []; diskLong = [] }
@@ -697,11 +698,13 @@ Item {
       netHistory = Model.pushTimedWindow(netHistory, netPoint, s.ts, 60, historyLimit)
       netLong = Model.pushBucket(adoptLoaded("net", effectiveInterface), netPoint, s.ts, longBucketS, longWindowS)
     }
-    var dRates = Model.diskRates(prevDiskCounters, s.disk, dt)
+    var elapsed = prevSample && prevSample.uptimeS > 0 ? s.uptimeS - prevSample.uptimeS : 0
+    var continuous = elapsed > 0 && elapsed <= Model.graphGapSeconds(streamIntervalMs / 1000, false)
+    var dRates = Model.diskRates(prevDiskCounters, s.disk, continuous ? elapsed : 0)
     diskRateList = dRates
     var chosen = effectiveDisk
     var dr = null
-    if (prevDiskCounters && prevDiskTarget === diskRuntimeKey) {
+    if (prevDiskCounters && prevDiskTarget === diskRuntimeKey && prevDiskCounters.some(function (d) { return d.n === chosen })) {
       for (var d = 0; d < dRates.length; d++) {
         if (dRates[d].name === chosen) { dr = dRates[d]; break }
       }

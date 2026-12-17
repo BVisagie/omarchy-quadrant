@@ -57,9 +57,7 @@ Item {
   readonly property string pressureText: {
     var p = sample ? sample.psi : null
     if (!p || p.cs10 === null) return ""
-    var bits = [Model.formatPct(p.cs10, 1) + " some"]
-    if (p.cf10 !== null) bits.push(Model.formatPct(p.cf10, 1) + " full")
-    return bits.join(" · ")
+    return Model.formatPct(p.cs10, 1) + " some"
   }
 
   // ---- rows --------------------------------------------------------------
