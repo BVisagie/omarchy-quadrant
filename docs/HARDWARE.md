@@ -34,7 +34,9 @@ intervals, so Quadrant never sums them into a single whole-machine wattage:
 - **Dedicated GPU:** shows the selected AMD or NVIDIA card with model, source
   (`AMD hwmon` or `nvidia-smi`), and collection status. Opening Hardware alone
   never requests GPU telemetry; fresh watts are reused if another viewer (such
-  as the GPU bar segment or tab) already demands them. **Include GPU** requests
+  as the GPU bar segment or tab) already demands them. Background AMD history
+  reads only busy and VRAM counters and stays isolated from Hardware power
+  readouts. **Include GPU** requests
   live watts for the current Hardware session only (AMD stream-only demand
   without DRM process polling; NVIDIA `summary` mode without compute-process
   rows) without enabling a bar segment or changing the GPU pin. Switching tabs,

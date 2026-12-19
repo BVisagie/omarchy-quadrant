@@ -10,6 +10,7 @@ Column {
   id: root
 
   property string title: ""
+  property string statusNote: ""
   property var finePoints: []
   property var longPoints: []
   property bool longWindow: false
@@ -191,6 +192,18 @@ Column {
     note: root.note
     readoutFields: root.fields
     hoverText: plots.count && plots.itemAt(0) ? plots.itemAt(0).hoverText : ""
+  }
+
+  Text {
+    objectName: "graphStatusNote"
+    textFormat: Text.PlainText
+    visible: root.statusNote !== ""
+    text: root.statusNote
+    color: Model.dimColor(String(root.foreground), String(Commons.Color.background))
+    font.family: root.fontFamily
+    font.pixelSize: Commons.Style.font.caption
+    width: parent.width
+    wrapMode: Text.WordWrap
   }
 
   Repeater {

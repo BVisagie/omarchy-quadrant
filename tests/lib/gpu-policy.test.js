@@ -7,7 +7,13 @@ const gpu = { path: "/sys/class/drm/card1/device", vendor: "amd", deviceId: "000
 
 test("control keeps independent device demand and invalidates changed roles/identities", () => {
   assert.equal(gpuControlText(2, 12345, gpu, null, true, false),
-    "1\t2\t12345\t1\t/sys/class/drm/card1/device\tamd\t0\t-\t-\n")
+    "1\t2\t12345\t1\t/sys/class/drm/card1/device\tamd\t0\t-\t-\t0\t0\n")
+  assert.equal(gpuControlText(2, 12345, gpu, null, 2, false, 50000.9, 40000.4),
+    "1\t2\t12345\t2\t/sys/class/drm/card1/device\tamd\t0\t-\t-\t50000\t40000\n")
+  assert.equal(gpuControlText(2, 12345, { ...gpu, vendor: "intel" }, null, 2, false, 50000, 40000),
+    "1\t2\t12345\t0\t/sys/class/drm/card1/device\tintel\t0\t-\t-\t0\t0\n")
+  assert.notEqual(gpuControlSignature(gpu, null, 1, false), gpuControlSignature(gpu, null, 2, false))
+  assert.notEqual(gpuControlSignature(gpu, null, 2, false), gpuControlSignature(gpu, null, 0, false))
   assert.notEqual(gpuControlSignature(gpu, null, true, false), gpuControlSignature(gpu, null, false, false))
   assert.notEqual(gpuControlSignature(gpu, null, true, false),
     gpuControlSignature({ ...gpu, deviceId: "0000:04:00.0" }, null, true, false))
@@ -19,6 +25,8 @@ test("freshness uses acquisition age, keeps zero age, and describes PM fallback"
   assert.equal(gpuReadingLabel("sleeping", "suspended", 1000, 6500, 6000), "Sleeping · last read 5s ago")
   assert.equal(gpuReadingLabel("fresh", "disabled", 1000, 1000, 6000), "Live · runtime PM disabled · last read 0s ago")
   assert.equal(gpuReadingLabel("fresh", "active", 1000, 9000, 6000), "Stale · last read 8s ago")
+  assert.equal(gpuReadingLabel("fresh", "active", 1000, 0, 6000), "Stale")
+  assert.equal(gpuReadingLabel("failed", "active", 1000, 0, 6000), "Collection failed")
   assert.equal(gpuReadingLabel("failed", "unreadable", 0, 9000, 6000), "Collection failed")
 })
 
@@ -87,4 +95,35 @@ test("AMD estimate disclosure remains alongside acquisition age", () => {
   assert.equal(gpuActivityHint({ estimated: true }, "Live · last read 0s ago"),
     "Frequency estimate · not measured busy time · Live · last read 0s ago")
   assert.equal(gpuActivityHint({ estimated: false }, "Held · last read 12s ago"), "Held · last read 12s ago")
+})
+
+test("opening and closing mid-bucket transitions preserve real readings while breaking runs", () => {
+  // Visit 1: 100..104, close at 105 (marks ba:1 on bucket 100 without erasing it).
+  let hour = pushBucket([], { b: 20, v: 10 }, 101, 10, 3600)
+  hour = pushBucket(hour, { b: 40, v: 10 }, 103, 10, 3600)
+  hour = pushBucketGap(hour, 105, 10, 3600)
+  assert.equal(hour[0].ba, 1)
+  assert.equal(hour[0].gap, undefined)
+  assert.equal(hour[0].b, 30)
+  // Suppressed ticks advance into bucket 110 and 120 as empty gap placeholders.
+  hour = pushBucketGap(hour, 112, 10, 3600)
+  hour = pushBucketGap(hour, 121, 10, 3600)
+  // Visit 2: reopen mid-bucket at 123; empty gap 120 becomes measured with bb:1.
+  hour = pushBucket(hour, { b: 60, v: 20 }, 123, 10, 3600)
+  hour = pushBucket(hour, { b: 80, v: 20 }, 125, 10, 3600)
+  hour = pushBucketGap(hour, 127, 10, 3600)
+  const saved = sanitizeBuckets(hour, 130, 3600, 10)
+  assert.deepEqual(saved.map(p => [p.t, p.b, p.gap, p.bb, p.ba]), [
+    [100, 30, undefined, undefined, 1],
+    [110, undefined, 1, undefined, undefined],
+    [120, 70, undefined, 1, 1]
+  ])
+  assert.deepEqual(graphRuns(saved, ["b"], 45), [{ start: 0, end: 0 }, { start: 2, end: 2 }])
+  assert.deepEqual(graphStats(saved, ["b"]), { avg: 50, peak: 70 })
+  // Adjacent closing ba:1 and opening bb:1 without an intermediate empty bucket still break.
+  let adjacent = pushBucket([], { b: 10 }, 101, 10, 3600)
+  adjacent = pushBucketGap(adjacent, 105, 10, 3600)
+  adjacent = pushBucketGap(adjacent, 111, 10, 3600)
+  adjacent = pushBucket(adjacent, { b: 20 }, 113, 10, 3600)
+  assert.deepEqual(graphRuns(adjacent, ["b"], 45), [{ start: 0, end: 0 }, { start: 1, end: 1 }])
 })

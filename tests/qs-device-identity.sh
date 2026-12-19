@@ -56,7 +56,10 @@ else
     mono=${up/./}0
     printf '{"ok":true,"vendor":"nvidia","state":"fresh","monoMs":%s,"nextMs":%s,"quietMs":0,"acquiredMs":%s,"ts":%s,"payload":"0,Test GPU,42,1,2,30,10,500","apps":""}\n' "$mono" "$mono" "$mono" "$EPOCHREALTIME"
   else
-    printf '%s\n' '{"ok":true,"vendor":"amd","payload":"gpu_busy_percent=55"}'
+    read -r up _ < /proc/uptime
+    mono=${up/./}0
+    gen=${5:-1}
+    printf '{"ok":true,"vendor":"amd","state":"fresh","pm":"active","generation":%s,"monoMs":%s,"ts":%s,"payload":"gpu_busy_percent=55"}\n' "$gen" "$mono" "$EPOCHREALTIME"
   fi
 fi
 SH

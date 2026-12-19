@@ -53,8 +53,10 @@ self-held FIFO provides timing. Setup and cleanup use external tools.
 visible bar segment. `barIntervalMs` sets the normal stream cadence.
 The stream samples at most once every five seconds when all bar viewers
 are hidden or locked and no panel is active. This keeps coarse history
-points. A hidden bar drops its GPU segment's polling demand, and a lock
-also drops the panel's demand.
+points. A hidden bar drops its GPU segment's live polling demand (while
+allowing PM-safe background AMD history when `amdBackgroundHistory` is enabled
+and the session is unlocked), and a screen lock drops both panel-tab demand and
+background AMD history.
 Settings-view visibility clears panel-tab viewer flags (including Hardware's
 `gpuPower` opt-in), and screen lock clears both panel-tab and bar-segment
 demand. A visible bar segment stays independent of settings until the bar is
@@ -72,18 +74,22 @@ performance observations, [Measurements](METRICS.md) for calculations and [Secur
 for state paths and failure behavior.
 
 The [AMD runtime telemetry policy](AMD_RUNTIME_POWER.md) describes the shared
-leased control, visible-only AMD reads, runtime-state gating, acquisition-aware
-history and remaining hardware validation. `gpu-policy.sh` supplies the common
-Bash eligibility checks without tick forks; `amd-runtime-power.py` is a read-only
-PM observer. `qs-gpu-power.sh` runs the real Store with two viewers and private
-AMD devices, covering hidden/sleeping/detail/settings/refresh, measured zero,
-held age, history gaps, selection without restart and combined CPU demand.
-`qs-gpu-review.sh` covers delayed/failed/retried control setup without stopping
-system samples, NVIDIA-only control inactivity, unrelated CPU demand, helper
-cancellation, newest-source selection, late results across gaps and sleeping
-helper suppression. Model tests exercise two hours of rapid PM transitions
-to verify aligned, bounded hour history and normal storage for other metrics.
-Fixture results do not establish physical suspend or wattage savings.
+synchronous 11-column leased control, demand `0`/`1`/`2` modes, runtime-state
+gating, restart-safe background cooldowns, acquisition-aware history with
+`bb`/`ba` bucket boundaries, and remaining hardware validation. `gpu-policy.sh`
+supplies the common Bash eligibility checks without tick forks;
+`amd-runtime-power.py` is a read-only PM observer. `qs-gpu-power.sh` runs the
+real Store with private AMD devices, covering both strict opt-out and default
+background history, atomic viewer/helper transitions, Hardware power isolation,
+restart-safe cooldowns, failed-write lock safeguards, helper-failure isolation,
+`Service.qml` startup deferral, and all history-load orders. `qs-gpu-review.sh`
+covers delayed/failed/retried control setup without stopping system samples,
+NVIDIA-only control inactivity, unrelated CPU demand, cross-vendor packet
+isolation, helper cancellation, newest-source selection, late results across
+gaps, and sleeping helper suppression. Model tests exercise rapid PM
+transitions and boundary markers to verify aligned, bounded hour history and
+normal storage for other metrics. Fixture results do not establish physical
+suspend or wattage savings.
 
 ## Checks
 

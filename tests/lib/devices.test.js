@@ -67,15 +67,19 @@ test("missing GPU identity cannot be inferred from a cached card name", () => {
     { gpusByCard: { card1: { slot: "0000:03:00.0", name: "Old card" } } }, "auto");
   assert.equal(topo.gpus[0].deviceId, "");
   assert.equal(topo.gpus[0].revision, "");
-  assert.equal(Model.gpuHistoryTag(topo.gpus[0]), "name:card1");
+  assert.equal(Model.gpuHistoryTag(topo.gpus[0]), "name:amd:card1");
   const withoutFingerprint = inventory([gpu("card0", "0000:03:00.0", { pciId: "" })]).gpus[0];
   const moved = inventory([gpu("card0", "0000:08:00.0", { pciId: "" })]).gpus[0];
+  const otherVendor = inventory([gpu("card0", "0000:03:00.0", { vendor: "intel", pciId: "" })]).gpus[0];
   assert.notEqual(Model.gpuHistoryTag(withoutFingerprint), Model.gpuHistoryTag(moved));
+  assert.notEqual(Model.gpuHistoryTag(withoutFingerprint), Model.gpuHistoryTag(otherVendor));
   assert.equal(Model.gpuIdentityEqual(withoutFingerprint, moved), false);
   const tag = Model.gpuHistoryTag(withoutFingerprint);
   const loaded = Model.loadHistoryFile({ v: 2, saved: 990, tags: { gpu: tag } }, 1000, 3600, 10);
   assert.equal(Model.historySeriesMatches(loaded, "gpu", tag, "card0", 950), true);
   assert.equal(Model.historySeriesMatches(loaded, "gpu", tag, "card0", 995), false);
+  const legacyLoaded = Model.loadHistoryFile({ v: 2, saved: 990, tags: { gpu: "name:card0" } }, 1000, 3600, 10);
+  assert.equal(Model.historySeriesMatches(legacyLoaded, "gpu", tag, "card0", 950), true);
 });
 
 test("replacement in the same PCI slot changes the GPU fingerprint and live identity", () => {
@@ -207,6 +211,12 @@ test("history accepts stable identity across boots and legacy names only within 
   assert.equal(matches(load(1, 990, "card0")), false);
   assert.equal(matches(load(2, 990, "name:card1")), true);
   assert.equal(matches(load(2, 900, "name:card1")), false);
+  // Same-boot legacy fallback GPU tag (pre-vendor-qualified) migrates without permitting cross-vendor contamination.
+  const amdFallback = Model.gpuHistoryTag({ card: "card0", vendor: "amd", deviceId: "0000:03:00.0" });
+  const intelFallback = Model.gpuHistoryTag({ card: "card0", vendor: "intel", deviceId: "0000:03:00.0" });
+  assert.equal(Model.historySeriesMatches(load(2, 990, "name:card0@0000:03:00.0"), "gpu", amdFallback, "card0", 950), true);
+  assert.equal(Model.historySeriesMatches(load(2, 900, "name:card0@0000:03:00.0"), "gpu", amdFallback, "card0", 950), false);
+  assert.equal(Model.historySeriesMatches(load(2, 990, amdFallback), "gpu", intelFallback, "card0", 950), false);
   assert.equal(matches(load(1, 99999, "card1")), false); // untrustworthy future save time
   const legacy = load(1, 900, "card1");
   assert.equal(Model.historySeriesMatches(legacy, "cpu", "", "", 950), true);

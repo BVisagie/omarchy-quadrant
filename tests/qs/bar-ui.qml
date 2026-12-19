@@ -95,12 +95,19 @@ ShellRoot {
         bar: testHost, settings: { segments: ["gpu"], barIntervalMs: 1000, panelIntervalMs: 500 }
       })
       compare(widget.store, store)
+      store.gpuListFailed = false
+      store.gpuTopologyReady = true
+      store.setGpu({ card: "card0", vendor: "amd", deviceId: "0000:03:00.0", slot: "0000:03:00.0", path: "/sys/class/drm/card0/device" })
       compare(store.streamIntervalMs, 1000)
+      compare(store.amdControlDemand, 1)
       testHost.barHidden = true
       verify(store.idle)
+      verify(!store.sessionLocked)
+      compare(store.amdControlDemand, 2)
       compare(store.streamIntervalMs, 5000)
       testHost.barHidden = false
       verify(!store.idle)
+      compare(store.amdControlDemand, 1)
       compare(store.streamIntervalMs, 1000)
 
       store.setViewer("second-monitor", { idle: false })
@@ -118,6 +125,8 @@ ShellRoot {
       testHost.sessionLocked = true
       verify(widget.opened)
       verify(store.idle)
+      verify(store.sessionLocked)
+      compare(store.amdControlDemand, 0)
       compare(store.openPanels, 0)
       compare(store.cpuTabViewers, 0)
       compare(store.expandedProcessViewers, 0)

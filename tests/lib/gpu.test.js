@@ -208,7 +208,7 @@ test("GPU control changes for new paths and vendors and excludes NVIDIA telemetr
   assert.notEqual(Model.gpuControlSignature(amd, null, true, false),
     Model.gpuControlSignature({ ...amd, vendor: "intel" }, null, true, false));
   assert.equal(Model.gpuControlText(1, 100, { ...amd, vendor: "nvidia" }, null, true, false),
-    "1\t1\t100\t0\t-\t-\t0\t-\t-\n");
+    "1\t1\t100\t0\t-\t-\t0\t-\t-\t0\t0\n");
 });
 
 test("normalizeGpuList keeps slot and pci identity", () => {

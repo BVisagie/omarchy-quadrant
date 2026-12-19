@@ -15,7 +15,7 @@ ShellRoot {
 
   Components.Store {
     id: store
-    settingsRaw: ({ barIntervalMs: 250, panelIntervalMs: 500, integratedGpuDevice: "none" })
+    settingsRaw: ({ barIntervalMs: 250, panelIntervalMs: 500, integratedGpuDevice: "none", amdBackgroundHistory: false })
     saveIntervalMs: 60000
   }
   FileView { id: requests; path: Quickshell.env("QUADRANT_TEST_REQUESTS"); printErrors: false }
@@ -50,11 +50,12 @@ ShellRoot {
     check(store.gpuHistory.filter(function(p) { return p.gap !== 1 }).length === 2,
       "delayed gap changed minute measurement count")
     check(store.gpuHistory[store.gpuHistory.length - 1].gap === 1
-      && store.gpuLong[store.gpuLong.length - 1].gap === 1, "delayed gap was not represented")
+      && store.gpuLong[store.gpuLong.length - 1].ba === 1, "delayed gap was not represented")
     store.markGpuGap(wall - 1, mono - 1000)
     check(store.gpuHistory.length > 0 && store.gpuLong.length > 0, "equal boot-time tick erased history")
     store.recordAmdHistory({ busy: 30, acquiredAt: wall + 2, acquiredMs: mono }, "resumed")
     check(store.gpuHistory[0].b === 10 && store.gpuLong[0].b === 10, "resume after delayed gap erased history")
+    check(store.gpuLong[store.gpuLong.length - 1].gap === 1, "mid-bucket resume after gap did not omit split bucket")
     // Advancing boot time makes this a genuine wall-clock rollback, not a
     // queued observation. Suppression must reset both chronological windows.
     store.markGpuGap(wall - 100, mono + 100)
@@ -88,6 +89,48 @@ ShellRoot {
     check(store.gpuHistory.length === 1 && store.gpuHistory[0].b === 40, "real clock rollback was mistaken for delay")
   }
 
+  function checkVendorPacketIsolation() {
+    var savedGpu = store.gpu
+    var ts = Date.now() / 1000, mono = store.currentGpuTimeMs()
+    var baseCpu = [100, 0, 20, 500, 0, 0, 0, 0]
+    var baseMem = { tot: 1000, fre: 200, avl: 400, buf: 50, cac: 100, srec: 10, slab: 20, swtot: 0, swfre: 0 }
+    // AMD -> Intel at the same card/slot without pciId must clear history and reject AMD packets via handleSample().
+    var amdCard = { card: "card0", vendor: "amd", deviceId: "0000:03:00.0", slot: "0000:03:00.0", path: root + "/class/drm/card0/device" }
+    var intelCard = { card: "card0", vendor: "intel", deviceId: "0000:03:00.0", slot: "0000:03:00.0", path: root + "/class/drm/card0/device" }
+    store.setGpu(amdCard)
+    store.recordAmdHistory({ busy: 32, acquiredAt: ts - 10, acquiredMs: mono - 10000 }, "amd-seed")
+    check(store.gpuHistory.length === 1 && store.gpuLong.length === 1, "AMD history did not seed")
+    var amdGen = store.gpuControlGeneration
+    store.setGpu(intelCard)
+    check(store.gpuHistory.length === 0 && store.gpuLong.length === 0, "AMD->Intel retained AMD history")
+    store.handleSample(JSON.stringify({
+      v: 1, ts: ts, up: mono / 1000, cpu: baseCpu, mem: baseMem, net: [], disk: [],
+      gpu: { kind: "amd", busy: 32, state: "fresh", pm: "active", generation: amdGen, at: ts, monoMs: mono, sequence: "x:1", path: amdCard.path }
+    }))
+    check(store.sample.gpu === null && store.gpuHistory.length === 0 && store.gpuLong.length === 0,
+      "obsolete AMD packet contaminated Intel via handleSample")
+    // Intel -> AMD must reject stale Intel packet and not mark a gap on obsolete AMD handoff.
+    var intelGen = store.gpuControlGeneration
+    store.setGpu(amdCard)
+    store.handleSample(JSON.stringify({
+      v: 1, ts: ts + 1, up: (mono + 1000) / 1000, cpu: baseCpu, mem: baseMem, net: [], disk: [],
+      gpu: { kind: "intel", busy: null, fc: 800, fm: 1000, state: "fresh", pm: "unknown", generation: intelGen, at: ts + 1, monoMs: mono + 1000, sequence: "x:2", path: intelCard.path }
+    }))
+    check(store.sample.gpu === null && store.amdStreamReading === null, "stale Intel packet leaked into AMD")
+    // Same-path replacement with different pciId must clear history and reject old generation.
+    var replaced = Object.assign({}, amdCard, { pciId: "1002:7550" })
+    store.recordAmdHistory({ busy: 45, acquiredAt: ts + 2, acquiredMs: mono + 2000 }, "amd-old")
+    var oldGen = store.gpuControlGeneration
+    store.setGpu(replaced)
+    check(store.gpuHistory.length === 0 && store.gpuLong.length === 0, "same-path replacement retained old history")
+    store.handleSample(JSON.stringify({
+      v: 1, ts: ts + 3, up: (mono + 3000) / 1000, cpu: baseCpu, mem: baseMem, net: [], disk: [],
+      gpu: { kind: "amd", busy: 99, state: "fresh", pm: "active", generation: oldGen, at: ts + 3, monoMs: mono + 3000, sequence: "x:3", path: replaced.path }
+    }))
+    check(store.sample.gpu === null && store.gpuHistory.length === 0, "obsolete generation packet leaked after same-path replacement")
+    store.setGpu(savedGpu)
+  }
+
   Timer {
     interval: 100
     running: true
@@ -104,8 +147,8 @@ ShellRoot {
           harness.phase = 10
         } else {
           // Break the initial Process.running binding while control setup is pending.
-          store.applySettings({ barIntervalMs: 500, panelIntervalMs: 500, integratedGpuDevice: "none" })
-          store.applySettings({ barIntervalMs: 250, panelIntervalMs: 500, integratedGpuDevice: "none" })
+          store.applySettings({ barIntervalMs: 500, panelIntervalMs: 500, integratedGpuDevice: "none", amdBackgroundHistory: false })
+          store.applySettings({ barIntervalMs: 250, panelIntervalMs: 500, integratedGpuDevice: "none", amdBackgroundHistory: false })
           store.setGpu(harness.target(harness.mode === "nvidia" ? "nvidia" : "amd"))
           if (harness.mode !== "nvidia") store.setViewer("bar", { gpuSegment: true })
           harness.later(1, 7)
@@ -150,6 +193,7 @@ ShellRoot {
           store.setViewer("bar", { gpuSegment: true })
           harness.checkDelayedGapOrdering()
           harness.checkHistoryOrdering()
+          harness.checkVendorPacketIsolation()
           status.setText("suspended\n")
           harness.later(3, 10)
         }

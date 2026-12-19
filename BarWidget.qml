@@ -88,6 +88,7 @@ BarWidget {
   readonly property bool barIdle: !!(root.bar && (root.bar.barHidden || root.bar.sessionLocked))
   readonly property var viewerState: ({
     idle: barIdle,
+    locked: locked,
     gpuSegment: segmentEnabled("gpu") && discreteGpuAvailable && !barIdle,
     gpuTab: panelOpenOn("gpu"),
     cpuTab: panelOpenOn("cpu"),

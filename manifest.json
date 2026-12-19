@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "dev.bvisagie.quadrant",
   "name": "Quadrant",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "author": "Bernard Visagie",
   "license": "MIT",
   "description": "Unified system monitor for the Quattro bar: CPU, GPU, memory, drives and network in one slot, with a tabbed panel that names your hardware, keeps an hour of history and shows the processes behind the numbers, plus sensor and battery diagnostics.",
@@ -30,6 +30,7 @@
       "integratedGpuDevice": "auto",
       "diskDevice": "auto",
       "diskFallbackWithoutGpu": true,
+      "amdBackgroundHistory": true,
       "barPalette": "theme",
       "barLabels": "glyph",
       "rateUnit": "bytes",
@@ -165,6 +166,13 @@
         "type": "boolean",
         "label": "Show Drives in the bar when no dedicated GPU",
         "description": "When true, a configured gpu token enables Drives at its saved barOrder position if no dedicated GPU is detected (after Memory by default). The Drives in bar switch disables fallback and explicit Drives membership together. Does not rewrite the GPU preference or order.",
+        "defaultValue": true
+      },
+      {
+        "key": "amdBackgroundHistory",
+        "type": "boolean",
+        "label": "Background AMD GPU history",
+        "description": "Record AMD GPU busy and VRAM history while hidden when runtime PM reports active. Skips collection when runtime PM reports sleep or transition, and pauses while the session is locked.",
         "defaultValue": true
       },
       {

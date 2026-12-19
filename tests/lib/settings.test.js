@@ -232,3 +232,16 @@ test("older settings writers preserve graph layout preferences on downgrade", ()
   for (const key of Object.keys(settings)) assert.equal(cfg[key], settings[key]);
   assert.equal(cfg.processCount, 8);
 });
+
+test("amdBackgroundHistory defaults to true, parses bool/quoted strings, and survives downgrade", () => {
+  assert.equal(Model.SETTING_DEFAULTS.amdBackgroundHistory, true);
+  assert.equal(Model.readSettings({}).amdBackgroundHistory, true);
+  assert.equal(Model.readSettings({ amdBackgroundHistory: false }).amdBackgroundHistory, false);
+  assert.equal(Model.readSettings({ amdBackgroundHistory: '"false"' }).amdBackgroundHistory, false);
+  assert.equal(Model.readSettings({ amdBackgroundHistory: "1" }).amdBackgroundHistory, true);
+  assert.deepEqual(Model.settingsPatch({}, { amdBackgroundHistory: false }), { amdBackgroundHistory: false });
+  assert.deepEqual(Model.settingsPatch({ amdBackgroundHistory: false }, { amdBackgroundHistory: true }), {});
+  const released = require("../fixtures/settings-v1.mjs");
+  const written = released.settingsPatch({ amdBackgroundHistory: false }, { processCount: 7 });
+  assert.equal(Model.readSettings(written).amdBackgroundHistory, false);
+});

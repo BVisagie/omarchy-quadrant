@@ -16,6 +16,7 @@ Item {
   property var activeCommand: []
   property int timeoutMs: 6000
   property bool intentionalStop: false
+  property bool timedOut: false
   property bool _exited: true
   property bool _streamDone: true
   readonly property bool running: proc.running
@@ -35,6 +36,7 @@ Item {
   function run() {
     if (collecting) return false
     intentionalStop = false
+    timedOut = false
     _exited = false
     _streamDone = false
     activeContext = context
@@ -58,7 +60,7 @@ Item {
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
-        if (!root.intentionalStop) root.result(text)
+        if (!root.intentionalStop && !root.timedOut) root.result(text)
         root._streamDone = true
         root._maybeSettle()
       }
@@ -66,7 +68,7 @@ Item {
     onExited: function (exitCode) {
       watchdog.stop()
       killTimer.stop()
-      if (exitCode !== 0 && !root.intentionalStop) root.failed("exited with code " + exitCode)
+      if (exitCode !== 0 && !root.intentionalStop && !root.timedOut) root.failed("exited with code " + exitCode)
       root._exited = true
       if (root._streamDone) root._maybeSettle()
       else settleTimer.restart()
@@ -89,6 +91,7 @@ Item {
     repeat: false
     onTriggered: {
       if (!proc.running) return
+      root.timedOut = true
       proc.signal(15)
       killTimer.restart()
       root.failed("timed out")
