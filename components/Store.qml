@@ -260,7 +260,14 @@ Item {
   property bool gpuControlWriteFailed: false
   property double gpuControlLastLeaseExpiryMs: 0
   property double gpuControlPendingExpiryMs: 0
+  property int gpuControlPublishedDemand: 0
+  property bool gpuControlPublishedIntegrated: false
+  property string gpuControlPublishedSignature: ""
+  property int gpuControlPendingDemand: 0
+  property bool gpuControlPendingIntegrated: false
+  property string gpuControlPendingSignature: ""
   property bool streamGpuDisabled: false
+  property bool restartingStream: false
   readonly property bool gpuControlNeeded: !!((gpu && (gpu.vendor === "amd" || gpu.vendor === "intel"))
     || (integratedGpu && integratedGpu.vendor === "amd"))
   readonly property bool integratedControlWanted: !!(integratedGpu && integratedGpu.vendor === "amd"
@@ -289,7 +296,21 @@ Item {
     amdControlDemand, integratedControlWanted)
   onGpuControlSignatureChanged: if (!updatingViewers) updateGpuControl()
 
-  function recordAmdAttempt(attemptMs, deadlineMs) {
+  function hasActiveStaleLease() {
+    if (!(gpuControlLastLeaseExpiryMs > 0)) return false
+    var nowMs = currentGpuTimeMs()
+    return !(nowMs > 0) || nowMs <= gpuControlLastLeaseExpiryMs
+  }
+
+  function disableStreamGpuOnStaleLease(allowRestart) {
+    if (!hasActiveStaleLease()) return
+    if (!streamGpuDisabled) {
+      streamGpuDisabled = true
+      if (allowRestart !== false && !restartingStream && streamProc.running) restartStream()
+    }
+  }
+
+  function recordAmdAttempt(attemptMs, deadlineMs, allowRestart) {
     if (!gpu || gpu.vendor !== "amd") return
     var attempt = Math.floor(Number(attemptMs) || 0)
     var deadline = Math.floor(Number(deadlineMs) || 0)
@@ -304,40 +325,72 @@ Item {
       amdBgNotBeforeMs = targetDeadline
       changed = true
     }
-    if (changed) writeGpuControl()
+    if (changed) writeGpuControl(allowRestart)
   }
 
-  function writeGpuControl() {
+  function writeGpuControl(allowRestart) {
     ensureGpuControlDirectory()
     if (!gpuControlReady) return false
     if (!gpuControlNeeded) {
       // Revoke the last device immediately when switching to NVIDIA/none;
       // its control file then needs no periodic writes.
       gpuControlPendingExpiryMs = 0
+      gpuControlPendingDemand = 0
+      gpuControlPendingIntegrated = false
+      gpuControlPendingSignature = ""
       try {
         gpuControlFile.setText("")
-        return !gpuControlWriteFailed
       } catch (e) {
         gpuControlWriteFailed = true
         gpuControlError = "GPU collection control is unavailable"
+      }
+      if (gpuControlWriteFailed) {
+        disableStreamGpuOnStaleLease(allowRestart)
         return false
       }
+      return true
     }
     var nowMs = currentGpuTimeMs()
-    if (!(nowMs > 0)) return false
+    if (!(nowMs > 0)) {
+      // Without a valid boot clock we cannot mint a leased file; actively
+      // revoke any prior control file on disk so readers fail closed.
+      if (hasActiveStaleLease() || amdBgGuardPending) {
+        gpuControlPendingExpiryMs = 0
+        gpuControlPendingDemand = 0
+        gpuControlPendingIntegrated = false
+        gpuControlPendingSignature = ""
+        try {
+          gpuControlFile.setText("")
+        } catch (e) {
+          gpuControlWriteFailed = true
+          gpuControlError = "GPU collection control is unavailable"
+        }
+        if (gpuControlWriteFailed) disableStreamGpuOnStaleLease(allowRestart)
+      }
+      return false
+    }
     var expires = Math.floor(nowMs) + 6000
     var effectiveDemand = amdBgGuardPending ? 0 : amdControlDemand
     gpuControlPendingExpiryMs = expires
+    gpuControlPendingDemand = effectiveDemand
+    gpuControlPendingIntegrated = integratedControlWanted
+    gpuControlPendingSignature = gpuControlSignature
     try {
       gpuControlFile.setText(Model.gpuControlText(gpuControlGeneration, expires,
         gpu, integratedGpu && integratedGpu.vendor === "amd" && !sameAmdDevice ? integratedGpu : null,
         effectiveDemand, integratedControlWanted, amdBgNotBeforeMs, amdLastAttemptMs))
-      return !gpuControlWriteFailed
     } catch (e) {
       gpuControlWriteFailed = true
       gpuControlError = "GPU collection control is unavailable"
+    }
+    if (gpuControlWriteFailed) {
+      var restrictive = effectiveDemand < gpuControlPublishedDemand
+        || (gpuControlPublishedIntegrated && !integratedControlWanted)
+        || (gpuControlPublishedSignature !== "" && gpuControlSignature !== gpuControlPublishedSignature)
+      if (restrictive) disableStreamGpuOnStaleLease(allowRestart)
       return false
     }
+    return true
   }
 
   function updateGpuControl() {
@@ -410,8 +463,10 @@ Item {
     onSaved: {
       store.gpuControlWriteFailed = false
       store.gpuControlError = ""
-      if (store.gpuControlPendingExpiryMs > 0)
-        store.gpuControlLastLeaseExpiryMs = store.gpuControlPendingExpiryMs
+      store.gpuControlLastLeaseExpiryMs = store.gpuControlPendingExpiryMs
+      store.gpuControlPublishedDemand = store.gpuControlPendingDemand
+      store.gpuControlPublishedIntegrated = store.gpuControlPendingIntegrated
+      store.gpuControlPublishedSignature = store.gpuControlPendingSignature
       if (store.streamGpuDisabled) {
         store.streamGpuDisabled = false
         Qt.callLater(store.restartStream)
@@ -427,7 +482,7 @@ Item {
     path: store.gpuControlNeeded ? (Quickshell.env("QUADRANT_UPTIME_PATH") || "/proc/uptime") : ""
     printErrors: false
     onLoaded: {
-      var value = Number(text().split(" ")[0]) * 1000
+      var value = Math.round(Number(text().split(" ")[0]) * 1000)
       if (isFinite(value) && value > 0) {
         gpuPolicyElapsed.restartMs()
         store.gpuPolicyNowMs = value
@@ -436,6 +491,16 @@ Item {
           store.amdLastAttemptMs = Math.max(store.amdLastAttemptMs, nowMs)
           store.amdBgNotBeforeMs = Math.max(store.amdBgNotBeforeMs, nowMs + Math.max(store.amdLastBgIntervalMs, 10000))
           store.amdBgGuardPending = false
+        }
+        if (store.gpuControlLastLeaseExpiryMs > 0 && value > store.gpuControlLastLeaseExpiryMs) {
+          store.gpuControlLastLeaseExpiryMs = 0
+          store.gpuControlPublishedDemand = 0
+          store.gpuControlPublishedIntegrated = false
+          store.gpuControlPublishedSignature = ""
+          if (store.streamGpuDisabled) {
+            store.streamGpuDisabled = false
+            Qt.callLater(store.restartStream)
+          }
         }
         store.updateGpuControl()
       }
@@ -453,7 +518,9 @@ Item {
   property double gpuGapMs: 0
   property double gpuGapAt: 0
   function clearAmdHelper() {
-    if (discreteGpuLive && (!amdHeldReading || discreteGpuLive.acquiredMs > amdHeldReading.acquiredMs))
+    if (discreteGpuLive && gpu && gpu.vendor === "amd"
+        && (!discreteGpuLive.path || discreteGpuLive.path === gpu.path)
+        && (!amdHeldReading || discreteGpuLive.acquiredMs > amdHeldReading.acquiredMs))
       amdHeldReading = discreteGpuLive
     discreteGpuLive = null
   }
@@ -818,9 +885,11 @@ Item {
     if (!gpu) return null
     if (gpu.vendor === "nvidia") return nvidiaCollectionState === "fresh" && nvidiaMode ? nvidiaGpu : null
     if (gpu.vendor === "amd") {
-      var reading = amdStreamReading
-      if (discreteGpuLive && (!reading || discreteGpuLive.acquiredMs > reading.acquiredMs)) reading = discreteGpuLive
-      if (amdHeldReading && (!reading || amdHeldReading.acquiredMs > reading.acquiredMs)) reading = amdHeldReading
+      var reading = amdStreamReading && (!amdStreamReading.path || amdStreamReading.path === gpu.path) ? amdStreamReading : null
+      if (discreteGpuLive && (!discreteGpuLive.path || discreteGpuLive.path === gpu.path)
+          && (!reading || discreteGpuLive.acquiredMs > reading.acquiredMs)) reading = discreteGpuLive
+      if (amdHeldReading && (!amdHeldReading.path || amdHeldReading.path === gpu.path)
+          && (!reading || amdHeldReading.acquiredMs > reading.acquiredMs)) reading = amdHeldReading
       return reading
     }
     if (discreteGpuLive) return discreteGpuLive
@@ -1002,18 +1071,18 @@ Item {
     var nowMs = currentGpuTimeMs()
     if (nowMs > 0) {
       if (amdControlDemand > 0 || gpuControlLastLeaseExpiryMs > 0)
-        recordAmdAttempt(nowMs, nowMs + Math.max(amdLastBgIntervalMs, 10000))
+        recordAmdAttempt(nowMs, nowMs + Math.max(amdLastBgIntervalMs, 10000), false)
       else
-        writeGpuControl()
+        writeGpuControl(false)
     } else {
       amdBgGuardPending = true
-      writeGpuControl()
+      writeGpuControl(false)
       policyUptime.reload()
     }
     // Demand-independent stale-lease safeguard: if writing the latest control
     // failed while a prior lease may still be valid on disk, launch the
     // replacement without --control so non-GPU metrics continue safely.
-    if (gpuControlWriteFailed && gpuControlLastLeaseExpiryMs > 0)
+    if (gpuControlWriteFailed && hasActiveStaleLease())
       streamGpuDisabled = true
   }
 
@@ -1021,7 +1090,12 @@ Item {
     // Initial settings/topology bindings can fire before the process starts.
     // Only a live process will emit the exit that consumes this flag.
     if (streamProc.running) {
-      prepareAmdStreamRestart()
+      restartingStream = true
+      try {
+        prepareAmdStreamRestart()
+      } finally {
+        restartingStream = false
+      }
       streamProc.intentionalStop = true
     }
     streamProc.running = false
@@ -1141,6 +1215,14 @@ Item {
       holdNvidia("held")
       invalidateNvidia()
     }
+    // Clear outgoing helper and stream readings BEFORE changing
+    // amdCollectionState so its synchronous handler cannot retain the
+    // previous card's reading in amdHeldReading.
+    discreteGpuProc.stop()
+    discreteGpuLive = null
+    discreteDrmPrev = null
+    discreteDrmSnap = null
+    gpuProcessRows = []
     nvidiaGpu = null
     nvidiaPm = ""
     nvidiaCollectionState = "waiting"
@@ -1170,10 +1252,6 @@ Item {
       gpuSeriesIdentity = tag
       gpuSeriesVendor = next ? next.vendor : ""
     }
-    discreteGpuLive = null
-    discreteDrmPrev = null
-    discreteDrmSnap = null
-    gpuProcessRows = []
     clearNvidiaRows()
     gpuSampleAtMs = 0
     // A previous stream/poll result may still be in flight. Invalidate
@@ -1816,7 +1894,31 @@ Item {
       && pm !== "active" && pm !== "disabled" && pm !== "unavailable" && pm !== "unsupported"
   }
 
-  function applyDiscreteGpu(text) {
+  function validateAmdHelperReceipt(data, launchMs, settlementMs) {
+    if (!data || data.ok !== true || data.vendor !== "amd"
+        || !/^(fresh|held|sleeping|transitioning|failed)$/.test(String(data.state || "")))
+      return { valid: false, nonTelemetry: false, trustedMono: 0, error: "GPU sample failed" }
+    if (data.state === "held" || data.state === "sleeping" || data.state === "transitioning")
+      return { valid: true, nonTelemetry: true, trustedMono: 0, state: data.state }
+    var monoValid = Number.isSafeInteger(data.monoMs) && data.monoMs > 0
+      && (launchMs <= 0 || data.monoMs >= launchMs - 20)
+      && (settlementMs <= 0 || data.monoMs <= settlementMs + 1000)
+    if (data.state === "failed") {
+      var pmValid = typeof data.pm === "string" && data.pm !== ""
+      return { valid: true, nonTelemetry: false, trustedMono: monoValid && pmValid ? data.monoMs : 0, state: "failed" }
+    }
+    if (typeof data.ts !== "number" || !isFinite(data.ts) || !(data.ts > 0) || !monoValid)
+      return { valid: false, nonTelemetry: false, trustedMono: 0, error: "GPU acquisition time is unavailable" }
+    if (typeof data.payload !== "string")
+      return { valid: false, nonTelemetry: false, trustedMono: 0, error: "GPU sample failed" }
+    var live = Model.normalizeAmdGpu(Model.parseKeyValues(data.payload))
+    var snap = Model.parseDrmSnapshot(data.drm)
+    if (!hasReadableAmdFields(live) && !snap)
+      return { valid: false, nonTelemetry: false, trustedMono: 0, error: "GPU sample failed" }
+    return { valid: true, nonTelemetry: false, trustedMono: data.monoMs, state: "fresh", live: live, snap: snap }
+  }
+
+  function applyDiscreteGpu(text, launchMs, settlementMs) {
     var data = Model.safeJson(text)
     if (gpu && gpu.vendor === "intel") {
       if (!data || data.ok !== true || data.vendor !== "intel") {
@@ -1833,12 +1935,15 @@ Item {
       return
     }
     if (!gpu || gpu.vendor !== "amd") return
-    if (!data || data.ok !== true || data.vendor !== "amd"
-        || !/^(fresh|held|sleeping|transitioning|failed)$/.test(String(data.state || ""))) {
-      failAmdHelper("GPU sample failed")
+    if (data && data.ok === true && data.vendor === "amd"
+        && data.generation !== undefined && data.generation !== gpuControlGeneration) return
+    var effLaunch = launchMs > 0 ? launchMs : 0
+    var effSettle = settlementMs > 0 ? settlementMs : Math.floor(currentGpuTimeMs())
+    var receipt = validateAmdHelperReceipt(data, effLaunch, effSettle)
+    if (!receipt.valid) {
+      failAmdHelper(receipt.error)
       return
     }
-    if (data.generation !== undefined && data.generation !== gpuControlGeneration) return
     if (data.state === "sleeping" || data.state === "transitioning") {
       clearDiscreteDrmState()
       amdCollectionState = data.state
@@ -1869,24 +1974,8 @@ Item {
       }
       return
     }
-    // data.state === "fresh": validate timestamps and payload BEFORE pre-gap check.
-    if (typeof data.ts !== "number" || !isFinite(data.ts) || !(data.ts > 0)
-        || typeof data.monoMs !== "number" || !isFinite(data.monoMs) || !(data.monoMs > 0)) {
-      failAmdHelper("GPU acquisition time is unavailable")
-      return
-    }
-    if (typeof data.payload !== "string") {
-      failAmdHelper("GPU sample failed")
-      return
-    }
     if (!Model.gpuReadingAfterGap({ acquiredMs: data.monoMs, acquiredAt: data.ts }, gpuGapMs, gpuGapAt)) return
-    var live = Model.normalizeAmdGpu(Model.parseKeyValues(data.payload))
-    var snap = Model.parseDrmSnapshot(data.drm)
-    if (!hasReadableAmdFields(live) && !snap) {
-      failAmdHelper("GPU sample failed")
-      return
-    }
-    if (!live) live = { kind: "amd" }
+    var live = receipt.live || { kind: "amd" }
     live = applyDrmOverlay(data, "discrete", live)
     amdCollectionState = "fresh"
     amdPowerState = data.pm || "unavailable"
@@ -1912,32 +2001,16 @@ Item {
     var deviceKey = discreteGpuProc.activeDeviceKey
     var launchMs = discreteGpuProc.activeLaunchMs
     var matchesContext = discreteGpuProc.activeContext === discreteGpuProc.context
+    var settlementMs = Math.floor(currentGpuTimeMs())
 
     // Conservative AMD cooldown accounting runs for every settled attempt on
     // the active physical device (including cancelled, timed-out, malformed,
-    // and obsolete helpers), trusting data.monoMs only for completely valid receipts.
+    // and obsolete helpers), sharing one receipt validation with publication.
     if (gpu && gpu.vendor === "amd" && deviceKey === Model.gpuRuntimeKey(gpu)) {
       var data = !failed && !cancelled ? Model.safeJson(reply) : null
-      var nonTelemetry = !!(data && data.ok === true && data.vendor === "amd"
-        && (data.state === "held" || data.state === "sleeping" || data.state === "transitioning"))
-      if (!nonTelemetry) {
-        var settlementMs = Math.floor(currentGpuTimeMs())
-        var trustedMono = 0
-        if (data && data.ok === true && data.vendor === "amd"
-            && Number.isSafeInteger(data.monoMs) && data.monoMs > 0
-            && (launchMs <= 0 || data.monoMs >= launchMs - 20)
-            && (settlementMs <= 0 || data.monoMs <= settlementMs + 1000)) {
-          if (data.state === "fresh"
-              && typeof data.ts === "number" && isFinite(data.ts) && data.ts > 0
-              && typeof data.payload === "string") {
-            var parsedLive = Model.normalizeAmdGpu(Model.parseKeyValues(data.payload))
-            var parsedSnap = Model.parseDrmSnapshot(data.drm)
-            if (hasReadableAmdFields(parsedLive) || parsedSnap) trustedMono = data.monoMs
-          } else if (data.state === "failed" && typeof data.pm === "string" && data.pm !== "") {
-            trustedMono = data.monoMs
-          }
-        }
-        var attemptMs = trustedMono > 0 ? trustedMono : settlementMs
+      var receipt = data ? validateAmdHelperReceipt(data, launchMs, settlementMs) : { valid: false, nonTelemetry: false, trustedMono: 0 }
+      if (!receipt.nonTelemetry) {
+        var attemptMs = receipt.trustedMono > 0 ? receipt.trustedMono : settlementMs
         if (attemptMs > 0) {
           recordAmdAttempt(attemptMs, attemptMs + Math.max(amdLastBgIntervalMs, 10000))
         } else {
@@ -1959,7 +2032,7 @@ Item {
       }
       return
     }
-    applyDiscreteGpu(reply)
+    applyDiscreteGpu(reply, launchMs, settlementMs)
   }
 
   function pollDiscreteGpu() {
@@ -1996,9 +2069,10 @@ Item {
     }
     onResult: function (text) { reply = text }
     onFailed: function (message) {
-      failedPass = true
-      failMessage = message
-      if (running) stop()
+      if (!failedPass) {
+        failedPass = true
+        failMessage = message
+      }
     }
     onSettled: Qt.callLater(store.finishDiscreteGpu)
   }

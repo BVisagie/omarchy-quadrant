@@ -16,32 +16,48 @@ gpu_policy_clock() {
 # dedicated (0=held, 1=live, 2=AMD background) and integrated (0|1) roles, plus
 # optional background deadline and last-attempt timestamps (ms).
 gpu_policy_control() {
-  local file=$1 version extra=""
+  local file=$1 line="" extra_line="" rest="" version=""
+  local -a cols=()
   GPU_POLICY_GEN=0 GPU_POLICY_EXPIRY=0
   GPU_POLICY_DEMAND=0 GPU_POLICY_PATH=- GPU_POLICY_VENDOR=-
   GPU_POLICY_IGPU_DEMAND=0 GPU_POLICY_IGPU_PATH=- GPU_POLICY_IGPU_VENDOR=-
-  GPU_POLICY_BG_NOT_BEFORE="" GPU_POLICY_BG_LAST_ATTEMPT=""
+  GPU_POLICY_BG_NOT_BEFORE=0 GPU_POLICY_BG_LAST_ATTEMPT=0
   [[ -f $file && -r $file && ! -L $file ]] || return 1
-  IFS=$'\t' read -r version GPU_POLICY_GEN GPU_POLICY_EXPIRY \
-    GPU_POLICY_DEMAND GPU_POLICY_PATH GPU_POLICY_VENDOR \
-    GPU_POLICY_IGPU_DEMAND GPU_POLICY_IGPU_PATH GPU_POLICY_IGPU_VENDOR \
-    GPU_POLICY_BG_NOT_BEFORE GPU_POLICY_BG_LAST_ATTEMPT extra < "$file" || return 1
-  [[ $version == 1 && -z $extra && $GPU_POLICY_GEN =~ ^[1-9][0-9]{0,12}$ \
+  {
+    IFS= read -r line || return 1
+    if IFS= read -r extra_line || [[ -n $extra_line ]]; then
+      return 1
+    fi
+  } < "$file"
+  [[ -n $line && $line != *$'\r'* ]] || return 1
+  rest=$line
+  while [[ $rest == *$'\t'* ]]; do
+    cols+=("${rest%%$'\t'*}")
+    rest=${rest#*$'\t'}
+  done
+  cols+=("$rest")
+  (( ${#cols[@]} == 9 || ${#cols[@]} == 10 || ${#cols[@]} == 11 )) || return 1
+  version=${cols[0]}
+  GPU_POLICY_GEN=${cols[1]}
+  GPU_POLICY_EXPIRY=${cols[2]}
+  GPU_POLICY_DEMAND=${cols[3]}
+  GPU_POLICY_PATH=${cols[4]}
+  GPU_POLICY_VENDOR=${cols[5]}
+  GPU_POLICY_IGPU_DEMAND=${cols[6]}
+  GPU_POLICY_IGPU_PATH=${cols[7]}
+  GPU_POLICY_IGPU_VENDOR=${cols[8]}
+  [[ $version == 1 && $GPU_POLICY_GEN =~ ^[1-9][0-9]{0,12}$ \
     && $GPU_POLICY_EXPIRY =~ ^[1-9][0-9]{0,14}$ \
     && $GPU_POLICY_DEMAND =~ ^[012]$ && $GPU_POLICY_IGPU_DEMAND =~ ^[01]$ \
     && $GPU_POLICY_VENDOR =~ ^(-|amd|intel)$ && $GPU_POLICY_IGPU_VENDOR =~ ^(-|amd|intel)$ ]] || return 1
   [[ $GPU_POLICY_DEMAND != 2 || $GPU_POLICY_VENDOR == amd ]] || return 1
-  if [[ -z $GPU_POLICY_BG_NOT_BEFORE ]]; then
-    [[ -z $GPU_POLICY_BG_LAST_ATTEMPT ]] || return 1
-    GPU_POLICY_BG_NOT_BEFORE=0
-    GPU_POLICY_BG_LAST_ATTEMPT=0
-  else
-    [[ $GPU_POLICY_BG_NOT_BEFORE =~ ^(0|[1-9][0-9]{0,14})$ ]] || return 1
-    if [[ -z $GPU_POLICY_BG_LAST_ATTEMPT ]]; then
-      GPU_POLICY_BG_LAST_ATTEMPT=0
-    else
-      [[ $GPU_POLICY_BG_LAST_ATTEMPT =~ ^(0|[1-9][0-9]{0,14})$ ]] || return 1
-    fi
+  if (( ${#cols[@]} >= 10 )); then
+    [[ ${cols[9]} =~ ^(0|[1-9][0-9]{0,14})$ ]] || return 1
+    GPU_POLICY_BG_NOT_BEFORE=${cols[9]}
+  fi
+  if (( ${#cols[@]} == 11 )); then
+    [[ ${cols[10]} =~ ^(0|[1-9][0-9]{0,14})$ ]] || return 1
+    GPU_POLICY_BG_LAST_ATTEMPT=${cols[10]}
   fi
   local target root=${QUADRANT_SYS_PATH:-/sys}
   root=${root%/}
@@ -98,8 +114,8 @@ gpu_policy_pm() {
       *) GPU_POLICY_STATE=failed; GPU_POLICY_PM=invalid; return 1 ;;
     esac
   else
-    control_mode=missing
     GPU_POLICY_PM=unavailable
+    return 0
   fi
   path=$dev/power/autosuspend_delay_ms
   if [[ -e $path ]]; then

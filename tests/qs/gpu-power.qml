@@ -13,6 +13,9 @@ ShellRoot {
   property double heldAt: 0
   property int historyCount: 0
   property int generation: 0
+  property int cpuCountBeforeLock: 0
+  property double beforeWatchdogNotBefore: 0
+  property string lastStreamCmdline: ""
   property string root: Quickshell.env("QUADRANT_SYS_PATH")
 
   Components.Store {
@@ -22,9 +25,24 @@ ShellRoot {
   }
   Component { id: serviceComponent; Service {} }
   Process { id: chmodProc }
+  Process {
+    id: cmdlineProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: harness.lastStreamCmdline = text
+    }
+  }
+  function inspectStreamCmdline() {
+    if (!(store.streamProcessId > 0)) return
+    harness.lastStreamCmdline = ""
+    cmdlineProc.command = ["sh", "-c", "tr '\\0' ' ' < /proc/" + store.streamProcessId + "/cmdline"]
+    cmdlineProc.running = true
+  }
   FileView { id: controlSnap; path: store.gpuControlPath; blockLoading: true; printErrors: false }
   FileView { id: monitoring; path: harness.root + "/monitoring"; blockWrites: true; printErrors: false }
+  FileView { id: sleepHelper; path: harness.root + "/sleep-helper"; blockWrites: true; printErrors: false }
   FileView { id: status; path: harness.root + "/class/drm/card0/device/power/runtime_status"; atomicWrites: true; blockWrites: true; printErrors: false }
+  FileView { id: status1; path: harness.root + "/class/drm/card1/device/power/runtime_status"; atomicWrites: true; blockWrites: true; printErrors: false }
   FileView { id: busy; path: harness.root + "/class/drm/card0/device/gpu_busy_percent"; atomicWrites: true; blockWrites: true; printErrors: false }
 
   function checkServiceStartupOptOut() {
@@ -72,13 +90,26 @@ ShellRoot {
       generation: store.gpuControlGeneration, monoMs: mono2, ts: now + 1, payload: "gpu_busy_percent=30", drm: null }))
     check(store.gpuProcessRows.length === 0 && store.discreteDrmPrev === null && store.amdCollectionState === "fresh",
       "drm:null retained stale DRM rows")
-    // Malformed / unknown state / invalid JSON must isolate helper failure when native stream is fresh.
+    // Malformed / unknown state / invalid JSON / future & past helper timestamps must be rejected identically for display and history.
     var gapBefore = store.gpuGapMs
+    var lastHistBefore = store.lastGpuHistoryMs
     for (var bad of ["not-json", JSON.stringify({ ok: true, vendor: "amd", state: "bogus" }),
-                     JSON.stringify({ ok: true, vendor: "amd", state: "fresh", generation: store.gpuControlGeneration, monoMs: mono2, ts: now + 1, payload: "" })]) {
-      store.applyDiscreteGpu(bad)
+                     JSON.stringify({ ok: true, vendor: "amd", state: "fresh", generation: store.gpuControlGeneration, monoMs: mono2, ts: now + 1, payload: "" }),
+                     JSON.stringify({ ok: true, vendor: "amd", state: "fresh", pm: "active", generation: store.gpuControlGeneration, monoMs: Math.floor(mono2) + 300000, ts: now + 300, payload: "gpu_busy_percent=99" }),
+                     JSON.stringify({ ok: true, vendor: "amd", state: "fresh", pm: "active", generation: store.gpuControlGeneration, monoMs: Math.floor(mono2) - 500, ts: now + 1, payload: "gpu_busy_percent=99" })]) {
+      store.applyDiscreteGpu(bad, Math.floor(mono2), Math.floor(mono2))
       check(store.amdCollectionState === "fresh" && store.gpuGapMs === gapBefore, "helper failure clobbered fresh native stream")
+      check(store.gpuDisplay && store.gpuDisplay.pct === 30 && store.discreteGpuLive === null, "rejected helper leaked into live display")
+      check(store.lastGpuHistoryMs === lastHistBefore, "rejected helper advanced history watermark")
     }
+    // Switching AMD cards must never leak the outgoing card's helper reading into amdHeldReading.
+    store.applyDiscreteGpu(JSON.stringify({ ok: true, vendor: "amd", state: "fresh", pm: "active",
+      generation: store.gpuControlGeneration, monoMs: Math.floor(mono2), ts: now + 1, payload: "gpu_busy_percent=99" }), Math.floor(mono2) - 10, Math.floor(mono2))
+    check(store.discreteGpuLive && store.discreteGpuLive.busy === 99, "valid helper reading did not apply")
+    store.setGpu(target("card1"))
+    check(store.amdHeldReading === null && store.discreteGpuLive === null && store.gpuLive === null,
+      "switching AMD cards leaked previous card helper reading")
+    store.setGpu(target("card0"))
     // Explicit sleeping state must survive a late helper failure.
     store.acceptAmdStream({ kind: "amd", state: "sleeping", pm: "suspended", generation: store.gpuControlGeneration,
       path: store.gpu.path }, now + 2, mono2 + 1000)
@@ -165,6 +196,16 @@ ShellRoot {
     store.amdBgGuardPending = false
     store.writeGpuControl()
     check(store.gpuControlLastLeaseExpiryMs > 0, "valid lease expiry not tracked")
+    // 1b. Unavailable clock must actively revoke control file on disk.
+    var savedNow = store.gpuPolicyNowMs
+    store.gpuPolicyNowMs = 0
+    store.writeGpuControl()
+    controlSnap.reload(); controlSnap.waitForJob()
+    check(controlSnap.text() === "" && store.gpuControlLastLeaseExpiryMs === 0,
+      "unavailable clock did not actively revoke control file")
+    store.gpuPolicyNowMs = savedNow
+    store.writeGpuControl()
+    check(store.gpuControlLastLeaseExpiryMs > 0, "control file did not restore after clock return")
     // 2. Hidden -> visible PM-suppression notice persists across 2 -> 1 and clears on eligible PM.
     var now = Date.now() / 1000, mono = store.currentGpuTimeMs()
     store.acceptAmdStream({ kind: "amd", state: "held", pm: "unsupported", bgReason: "pm", bgEligible: false,
@@ -205,7 +246,7 @@ ShellRoot {
     repeat: true
     onTriggered: {
       harness.ticks++
-      harness.check(harness.ticks < 300, "deadline exceeded")
+      harness.check(harness.ticks < 550, "deadline exceeded")
       if (harness.phase === 0) {
         if (!store.gpuTopologyReady || !store.streamLive || !store.gpuControlPath) return
         store.setGpu(harness.target("card0"))
@@ -321,42 +362,111 @@ ShellRoot {
         harness.check(store.amdCollectionState === "held" && !store.discretePollWanted && !store.amdStreamReading,
           "background mode leaked into live state or helper polling")
         harness.check(harness.powerRow().watts === null, "background mode leaked GPU watts into Hardware overview")
-        // Switch to auto-hide (idle: true, locked: false): stays demand=2 and synchronously persists cooldown across stream restart.
+        // Switch to auto-hide (idle: true, locked: false): stays demand=2, synchronously persists
+        // cooldown across stream restart, and replacement stream must NOT prematurely acquire 88%.
+        busy.setText("88\n")
+        harness.streamPid = store.streamProcessId
         store.setViewer("bg", { idle: true, locked: false })
         harness.check(store.amdControlDemand === 2 && !store.sessionLocked, "unlocked auto-hide did not stay in demand=2")
         controlSnap.reload(); controlSnap.waitForJob()
         var cols = controlSnap.text().trim().split("\t")
         harness.check(cols.length === 11 && Number(cols[9]) > 0 && Number(cols[10]) > 0,
           "control file did not synchronously publish cooldown columns: " + controlSnap.text())
-        // Phase 15: test amdBgGuardPending real recovery on next 1s policyUptime tick without changing devices.
+        harness.waitUntil = harness.ticks + 10
+        harness.phase = 15
+      } else if (harness.phase === 15 && harness.ticks >= harness.waitUntil && store.streamLive && store.streamProcessId !== harness.streamPid) {
+        harness.check(store.gpuHistory[store.gpuHistory.length - 1].b === 44,
+          "replacement stream bypassed cooldown and acquired 88% prematurely")
+        harness.inspectStreamCmdline()
+        harness.waitUntil = harness.ticks + 3
+        harness.phase = 16
+      } else if (harness.phase === 16 && harness.ticks >= harness.waitUntil && !cmdlineProc.running) {
+        harness.check(harness.lastStreamCmdline.indexOf("--control") >= 0,
+          "replacement stream missing --control during healthy restart: " + harness.lastStreamCmdline)
+        // Phase 17: test amdBgGuardPending real recovery on next 1s policyUptime tick without changing devices.
         store.amdBgGuardPending = true
         store.writeGpuControl()
         harness.waitUntil = harness.ticks + 15
-        harness.phase = 15
-      } else if (harness.phase === 15 && harness.ticks >= harness.waitUntil) {
+        harness.phase = 17
+      } else if (harness.phase === 17 && harness.ticks >= harness.waitUntil) {
         harness.check(store.amdBgGuardPending === false && store.amdControlDemand === 2,
           "amdBgGuardPending did not recover on next valid clock observation")
         controlSnap.reload(); controlSnap.waitForJob()
         harness.check(controlSnap.text().trim().split("\t")[3] === "2", "recovered control did not republish demand=2")
-        // Phase 16: make control directory read-only so a real EACCES occurs on locked 2 -> 0 restart.
+        // Phase 18: real 6-second helper watchdog timeout on a sleeping helper.
+        // Mark monitoring done so vendor-requests strictly covers Hardware/background phases.
+        monitoring.setText("done")
+        busy.setText("37\n")
+        store.applySettings({ barIntervalMs: 250, panelIntervalMs: 10000, integratedGpuDevice: "none", amdBackgroundHistory: true })
+        store.setGpu(harness.target("card0"))
+        store.setViewer("bg", { open: true, gpuTab: true })
+        harness.waitUntil = harness.ticks + 8
+        harness.phase = 18
+      } else if (harness.phase === 18 && harness.ticks >= harness.waitUntil && store.amdCollectionState === "fresh") {
+        store.gpuProcessRows = [{ pid: 99, comm: "stale-timeout", busy: 12, dedicated: 100, shared: 0 }]
+        store.discreteDrmPrev = { sentinel: 99 }
+        harness.beforeWatchdogNotBefore = store.amdBgNotBeforeMs
+        sleepHelper.setText("1\n")
+        store.pollDiscreteGpu()
+        harness.waitUntil = harness.ticks + 75
+        harness.phase = 19
+      } else if (harness.phase === 19 && (store.amdHelperError.indexOf("timed out") >= 0 || harness.ticks >= harness.waitUntil)) {
+        sleepHelper.setText("")
+        harness.check(store.amdHelperError.indexOf("timed out") >= 0,
+          "real helper watchdog timeout was lost or treated as intentional cancellation: " + store.amdHelperError)
+        harness.check(store.gpuProcessRows.length === 0 && store.discreteDrmPrev === null,
+          "helper watchdog timeout retained stale DRM rows or baseline")
+        harness.check(store.amdCollectionState === "fresh", "helper watchdog timeout clobbered fresh native stream")
+        harness.check(store.amdBgNotBeforeMs > harness.beforeWatchdogNotBefore,
+          "helper watchdog timeout did not conservatively extend cooldown")
+        // Phase 20: real screen lock with UNCHANGED streamIntervalMs (5000ms) and unwritable control dir
+        // WITHOUT manually calling restartStream()!
+        store.applySettings({ barIntervalMs: 5000, panelIntervalMs: 5000, integratedGpuDevice: "none", amdBackgroundHistory: true })
+        store.setGpu(harness.target("card0"))
+        store.setViewer("bg", { gpuSegment: true, idle: false, locked: false })
+        harness.waitUntil = harness.ticks + 12
+        harness.phase = 20
+      } else if (harness.phase === 20 && harness.ticks >= harness.waitUntil && store.streamLive && store.amdCollectionState === "fresh") {
+        harness.streamPid = store.streamProcessId
+        busy.setText("91\n")
         chmodProc.command = ["chmod", "500", "--", store.gpuControlDirectory]
         chmodProc.running = true
         harness.waitUntil = harness.ticks + 3
-        harness.phase = 16
-      } else if (harness.phase === 16 && harness.ticks >= harness.waitUntil && !chmodProc.running) {
+        harness.phase = 21
+      } else if (harness.phase === 21 && harness.ticks >= harness.waitUntil && !chmodProc.running) {
+        harness.cpuCountBeforeLock = store.cpuHistory.length
+        harness.historyCount = harness.measuredCount()
+        // Lock with unchanged 5000ms streamIntervalMs (idle=true -> max(5000,5000)=5000): NO manual restartStream()!
         store.setViewer("bg", { idle: true, locked: true })
-        store.restartStream()
         harness.check(store.amdControlDemand === 0 && store.gpuControlWriteFailed === true && store.streamGpuDisabled === true,
-          "real write failure during locked 2->0 did not disable stream GPU fail-closed")
+          "screen lock with unchanged interval failed to disable GPU fail-closed")
+        harness.waitUntil = harness.ticks + 12
+        harness.phase = 22
+      } else if (harness.phase === 22 && harness.ticks >= harness.waitUntil && store.streamLive && store.streamProcessId !== harness.streamPid) {
+        harness.check(store.sample && store.sample.gpu === null, "locked fail-closed replacement emitted GPU data")
+        harness.check(harness.measuredCount() === harness.historyCount, "locked fail-closed replacement added GPU history")
+        harness.check(store.cpuHistory.length > harness.cpuCountBeforeLock, "locked fail-closed replacement stopped CPU metrics")
+        harness.inspectStreamCmdline()
+        harness.waitUntil = harness.ticks + 3
+        harness.phase = 23
+      } else if (harness.phase === 23 && harness.ticks >= harness.waitUntil && !cmdlineProc.running) {
+        harness.check(harness.lastStreamCmdline.indexOf("--control") < 0,
+          "locked fail-closed replacement kept --control: " + harness.lastStreamCmdline)
+        // Phase 24: keep control dir unwritable until the 6s lease expires; verify lease-expiry recovery clears streamGpuDisabled.
+        harness.waitUntil = harness.ticks + 75
+        harness.phase = 24
+      } else if (harness.phase === 24 && (!store.streamGpuDisabled || harness.ticks >= harness.waitUntil)) {
+        harness.check(store.streamGpuDisabled === false && store.gpuControlWriteFailed === true,
+          "confirmed lease expiry did not clear streamGpuDisabled while directory stayed unwritable")
         chmodProc.command = ["chmod", "700", "--", store.gpuControlDirectory]
         chmodProc.running = true
         harness.waitUntil = harness.ticks + 15
-        harness.phase = 17
-      } else if (harness.phase === 17 && harness.ticks >= harness.waitUntil && !chmodProc.running) {
+        harness.phase = 25
+      } else if (harness.phase === 25 && harness.ticks >= harness.waitUntil && !chmodProc.running) {
         harness.check(store.gpuControlWriteFailed === false && store.streamGpuDisabled === false,
-          "control write recovery did not restore streamGpuDisabled")
+          "control write recovery did not restore healthy control")
         store.clearViewer("bg")
-        console.log("QGPUPOWER ok (strict hidden, background AMD history, atomic viewers, helper isolation, restart cooldown, lock safeguard, guard recovery, all history load orders)")
+        console.log("QGPUPOWER ok (strict hidden, background AMD history, atomic viewers, helper isolation, watchdog timeout, restart cooldown, lock safeguard, lease-expiry recovery, guard recovery, all history load orders)")
         Qt.quit()
       }
     }

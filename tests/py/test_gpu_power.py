@@ -106,6 +106,19 @@ class GpuPower(unittest.TestCase):
             self.assertGreater(row["at"], 0)
             self.assertGreater(row["monoMs"], 0)
             self.assertIn("gpu_busy_percent=0", self.helper(True)["payload"])
+        # Missing power/control with visible demand=1 stays fresh/unavailable even with negative or bogus delay.
+        (self.dev / "power/runtime_status").write_text("active\n")
+        (self.dev / "power/control").unlink(missing_ok=True)
+        for delay in ("-1", "bogus"):
+            with self.subTest(visible_missing_control_delay=delay):
+                (self.dev / "power/autosuspend_delay_ms").write_text(delay + "\n")
+                self.policy(wanted=1)
+                row = json.loads(self.stream("--control", str(self.control)).stdout)["gpu"]
+                self.assertEqual((row["state"], row["pm"], row["busy"]), ("fresh", "unavailable", 0))
+                self.assertEqual((self.helper(True)["state"], self.helper(True)["pm"]), ("fresh", "unavailable"))
+        (self.dev / "power/control").write_text("auto\n")
+        (self.dev / "power/autosuspend_delay_ms").write_text("5000\n")
+
         path.write_text("active\n")
         (self.dev / "power/control").write_text("on\n")
         self.assertEqual(self.helper(True)["pm"], "disabled")
@@ -271,6 +284,43 @@ class GpuPower(unittest.TestCase):
         for bad_clock in ("0.00 0.00\n", "bad\n"):
             uptime.write_text(bad_clock)
             self.assertIsNone(json.loads(self.stream("--control", str(self.control), env=env).stdout)["gpu"])
+
+        # Missing power/control must not parse autosuspend_delay_ms (stays unavailable / held for demand=2).
+        uptime.write_text("100.00 0.00\n")
+        (self.dev / "power/runtime_status").write_text("active\n")
+        (self.dev / "power/control").unlink(missing_ok=True)
+        for delay in ("-1", "bogus"):
+            with self.subTest(missing_control_delay=delay):
+                (self.dev / "power/autosuspend_delay_ms").write_text(delay + "\n")
+                self.policy(wanted=2, expiry=106000, bg_not_before=0, bg_last_attempt=0)
+                row = json.loads(self.stream("--control", str(self.control), env=env).stdout)["gpu"]
+                self.assertEqual((row["state"], row["pm"], row["bgReason"]), ("held", "unavailable", "pm"))
+
+    def test_malformed_control_columns_cannot_bypass_cooldown(self):
+        self.trap()
+        uptime = self.root / "uptime"
+        uptime.write_text("100.00 0.00\n")
+        env = dict(self.env, QUADRANT_UPTIME_PATH=str(uptime))
+        base = f"1\t2\t106000\t2\t{self.dev}\tamd\t0\t-\t-"
+        # Empty col 10 shifting col 11, trailing tabs, extra cols, leading tab, extra lines all fail closed.
+        malformed = [
+            f"{base}\t\t99000\n",
+            f"{base}\t0\t99000\t\n",
+            f"{base}\t\n",
+            f"\t{base}\n",
+            f"{base}\t0\t99000\t123\n",
+            f"{base}\t0\t99000\n\n",
+            f"{base}\t0\t99000\nextra\n",
+        ]
+        for raw in malformed:
+            with self.subTest(raw=raw):
+                self.control.write_text(raw)
+                self.assertIsNone(json.loads(self.stream("--control", str(self.control), env=env).stdout)["gpu"])
+
+        # Properly serialized 0,99000 at clock 100000 enforces cooldown until 109000 (zero telemetry opens).
+        self.policy(wanted=2, expiry=106000, bg_not_before=0, bg_last_attempt=99000)
+        row = json.loads(self.stream("--control", str(self.control), env=env).stdout)["gpu"]
+        self.assertEqual((row["state"], row["nextBgMs"]), ("cooldown", 109000))
 
     def test_background_deadline_equality_restart_and_pm_delay_changes(self):
         (self.dev / "gpu_busy_percent").write_text("25\n")

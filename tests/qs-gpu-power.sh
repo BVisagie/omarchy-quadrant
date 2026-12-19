@@ -29,8 +29,11 @@ cat > "$work/tree/scripts/gpu-stats" <<'SH'
 #!/usr/bin/env bash
 if [[ $1 == list ]]; then printf '{"ok":true,"gpus":[]}\n'
 else
-  if [[ -s $QUADRANT_SYS_PATH/monitoring ]]; then
+  if [[ -f $QUADRANT_SYS_PATH/monitoring && $(< "$QUADRANT_SYS_PATH/monitoring") == overview ]]; then
     printf '%s\n' "$*" >> "$QUADRANT_SYS_PATH/vendor-requests"
+  fi
+  if [[ -s $QUADRANT_SYS_PATH/sleep-helper ]]; then
+    sleep 30
   fi
   exec "${BASH_SOURCE[0]%/*}/gpu-stats.real" "$@"
 fi
@@ -38,7 +41,7 @@ SH
 chmod +x "$work/tree/scripts/"{system-info,disk-info,gpu-stats}
 if ! QT_QPA_PLATFORM=offscreen QT_QPA_PLATFORMTHEME="" XDG_STATE_HOME="$work/state" XDG_RUNTIME_DIR="$work/runtime" \
   QUADRANT_SYS_PATH="$work/sys" QUADRANT_PROC_PATH="$work/proc" \
-  timeout --kill-after=2s 30 quickshell -p "$work/tree/shell.qml" > "$work/log" 2>&1; then
+  timeout --kill-after=2s 60 quickshell -p "$work/tree/shell.qml" > "$work/log" 2>&1; then
   cat "$work/log"
   exit 1
 fi

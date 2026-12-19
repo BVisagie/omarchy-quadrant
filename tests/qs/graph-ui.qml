@@ -54,6 +54,7 @@ ShellRoot {
     }
     function init() {
       Commons.Style.applyShellValues(initialStyle)
+      mouseMove(win, 0, 0)
       graph.pressureMetric = ""; graph.pressureModel = null
       graph.graphLayout = "overlay"; graph.longWindow = false; graph.hoverFraction = -1
       graph.finePoints = Fixture.history(false, "normal"); graph.longPoints = Fixture.history(true, "normal")

@@ -83,11 +83,14 @@ stale helper/DRM state and report a helper error without clobbering stream
 history or overwriting explicit sleep/transition states.
 
 Status checks do not lock the kernel against a transition during subsequent
-reads. No additional active-state cooldown is imposed: this machine supplies
-no suspending baseline with which to establish a useful quiet period. If a
-supported baseline shows that active-state polling postpones suspend, readers
-will need a measured shared collection/quiet window before that hardware can
-be reported as verified. Visibility/PM gating alone is not proof of that result.
+reads. Visible demand (`demand = 1`) imposes no additional active-state
+cooldown; hidden background AMD history (`demand = 2`) paces reads to a target
+10-second cadence (or `autosuspend_delay_ms + 2 s`, capped at 58 s delay) and
+skips collection when runtime PM reports sleep, transition, unknown/missing
+status, or an unsupported delay. Because this machine supplies no suspending
+baseline with which to verify physical runtime-suspend behavior, physical
+suspend preservation remains unverified on target hardware. Visibility/PM
+gating alone is not proof of that result.
 
 Readings carry their device/generation, acquisition wall/boot times and sample
 sequence. Stream and helper acquisitions retain separate ages. Common GPU
