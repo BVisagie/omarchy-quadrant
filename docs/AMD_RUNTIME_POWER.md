@@ -16,15 +16,23 @@ first demonstrate suspend under matching conditions.
 
 ## Implemented behavior
 
-The shared Store publishes an atomic, private runtime control file. It contains
-one generation and the demand/device for dedicated and integrated roles, with
-a three-second lease based on `/proc/uptime` (boot time, unaffected by wall-clock
-adjustment). A one-second metadata heartbeat renews the lease while an AMD or
-Intel stream target needs control. NVIDIA-only and no-GPU Stores do not create
-the control directory or run that heartbeat. Missing, expired,
-invalid, or superseded control suppresses controlled AMD reads. Control state
-is removed on Store destruction; a later stream start sweeps directories owned
-by dead controller processes.
+The shared Store publishes an atomic, synchronous (`blockWrites: true`), private
+runtime control file (11 tab-separated columns). It contains one generation,
+the demand/device for dedicated (`0` held, `1` full live, `2` AMD background
+history) and integrated (`0` or `1`) roles, a six-second lease based on
+`/proc/uptime` (boot time, unaffected by wall-clock adjustment; the validator
+accepts leases up to ten seconds, bounding abandoned-control lifetime to six
+seconds), and the committed background cooldown deadline and last-attempt boot
+timestamp in milliseconds. A one-second metadata heartbeat renews the lease
+while an AMD or Intel stream target needs control. NVIDIA-only and no-GPU
+Stores do not create the control directory or run that heartbeat. Missing,
+expired, invalid, or superseded control suppresses controlled AMD reads. If a
+control write fails before a stream restart while a prior lease may remain
+valid on disk (regardless of current demand, including locked `2 → 0`
+transitions), the replacement stream launches without `--control` so non-GPU
+metrics continue with zero GPU reads until a control write succeeds again.
+Control state is removed on Store destruction; a later stream start sweeps
+directories owned by dead controller processes.
 
 The control path is fixed before stream startup. Its private directory is
 created asynchronously with mode 0700, with a two-second retry after failure.
@@ -33,24 +41,46 @@ until the first valid control is published. Readiness does not restart the strea
 
 The stream re-reads control each tick. Device/visibility changes do not restart
 it, and CPU, memory, disk and network continue at their configured cadence.
-All hidden AMD telemetry stops; no background GPU history is collected.
+Viewer updates reconcile control demand and helper timers atomically so
+unchanged aggregate demand (for example, GPU tab to Hardware power opt-in)
+creates no generation churn or false gaps while immediately stopping unneeded
+detail helpers. When `amdBackgroundHistory` is disabled (`false`) or the
+session is locked, hidden AMD telemetry stops completely (`demand = 0`). When
+`amdBackgroundHistory` is enabled (`true`, the default; AMD-only; deferred in
+`Service.qml` until the bar widget delivers saved settings) and the session is
+unlocked—including while an auto-hidden bar hides the GPU segment—the stream
+uses `demand = 2` to collect lightweight `gpu_busy_percent` and VRAM history
+only when runtime PM positively confirms `runtime_status=active`, a valid
+`power/control` (`on`, or `auto` with absent/negative delay or `0 ≤ delay ≤ 58000`
+ms), and a PM-safe quiet separation of `max(10000, delay + 2000)` ms (never
+shortened; delays above 58000 ms or unconfirmed `active`/control status
+suppress background collection and surface a notice in the GPU tab). Background
+mode skips hwmon, clocks, engines, and `gpu-stats`/`gpu-drm` helpers, never
+leaks readings into live display state or Hardware watts, and preserves its
+committed cooldown across stream restarts, generation changes, and helper
+settlements (with dynamic extension if `autosuspend_delay_ms` increases).
 Hardware's session-scoped **Include GPU** toggle adds stream-only AMD demand
-under this same PM gate without launching DRM process polling. Settings and
-screen lock remove panel tabs (including Hardware's opt-in) from demand while
-keeping visible bar segments independent of settings. AMD helpers check the same
-device demand and generation before reading sysfs or launching `gpu-drm`. CPU/iGPU demand for the selected physical AMD device is
-combined with GPU bar/detail demand rather than launching a duplicate helper.
-Hardware's GPU-owned sensor exclusion remains in place.
+(`demand = 1`) under this same PM gate without launching DRM process polling.
+Settings and screen lock remove panel tabs (including Hardware's opt-in) from
+demand while keeping visible bar segments independent of settings. AMD helpers
+check `demand == 1` and generation before reading sysfs or launching `gpu-drm`.
+CPU/iGPU demand for the selected physical AMD device is combined with GPU
+bar/detail demand rather than launching a duplicate helper. Hardware's
+GPU-owned sensor exclusion remains in place.
 
 Before AMD telemetry, `gpu-policy.sh` checks runtime status. Suspended and
-transitioning devices are skipped, including when a detail tab or R refresh
-requests collection. Missing/unsupported PM status permits visible-only
-collection and is labelled unavailable; `power/control=on` and negative
-known autosuspend delays are labelled disabled. Present but unreadable or
-invalid PM metadata suppresses telemetry and reports failure. Retries are
-bounded by the existing stream/helper cadences and helper watchdog. A sleeping
-or transitioning stream observation stops dedicated AMD helper polling; the
-stream's PM status check observes when collection can resume.
+transitioning devices are skipped, including when a detail tab, background
+history, or R refresh requests collection. For visible demand (`demand = 1`),
+missing/unsupported PM status permits visible-only collection and is labelled
+unavailable; `power/control=on` and negative known autosuspend delays are
+labelled disabled. Present but unreadable or invalid PM metadata suppresses
+telemetry and reports failure. Retries are bounded by the existing
+stream/helper cadences and helper watchdog. A sleeping or transitioning stream
+observation stops dedicated AMD helper polling; the stream's PM status check
+observes when collection can resume. When the native stream is fresh, helper
+failures, timeouts, malformed helper payloads, or `drm: null` snapshots clear
+stale helper/DRM state and report a helper error without clobbering stream
+history or overwriting explicit sleep/transition states.
 
 Status checks do not lock the kernel against a transition during subsequent
 reads. No additional active-state cooldown is imposed: this machine supplies
@@ -72,16 +102,25 @@ matching AMD iGPU does not invalidate dedicated AMD collection. Intentional
 helper cancellation does not become a collection error.
 
 AMD history accepts each new acquisition once, using its acquisition time.
-Explicit gap markers break minute and bar trends even for short suppression
-periods. The hour view keeps one aligned ten-second bucket per interval and
-conservatively omits any bucket touched by suppression from plots and summaries.
-Its measurement count includes only real readings; repeated transitions do not
-consume additional entries or shorten the hour window. Gaps survive v2 history
-reload. Late acquisitions preceding a suppression watermark are discarded using
-boot time, while a genuine wall-clock rollback still resets chronological history.
-An older queued suppression observation is clamped to each series' latest
-timestamp when boot time identifies it as delayed, preserving newer helper
-history without hiding a genuine clock rollback during suppression.
+Background AMD acquisitions record whenever busy or VRAM percentage is readable
+(preserving missing fields as null and zero as zero) and carry transient
+per-edge cadence metadata in memory so background-to-live transitions connect
+smoothly without widening live-to-live gap thresholds or persisting cadence
+fields. Explicit gap markers break minute and bar trends even for short
+suppression periods. The hour view keeps one aligned ten-second bucket per
+interval, marks clean closing/opening bucket boundaries with additive v2 `ba`
+and `bb` flags so short visits retain their real readings while breaking graph
+runs and hover interpolation across explicit breaks/gaps, and permanently omits
+(`gap: 1`) any measured bucket where suppression occurs *between* measurements
+in that same bucket. Older v2 readers ignore `bb`/`ba` and may connect across
+those boundaries. Measurement counts include only real readings; repeated
+transitions do not consume additional entries or shorten the hour window. Gaps
+and boundary markers survive v2 history reload and merge across all load
+orders. Late acquisitions preceding a suppression watermark are discarded using
+boot time, while a genuine wall-clock rollback still resets chronological
+history. An older queued suppression observation is clamped to each series'
+latest timestamp when boot time identifies it as delayed, preserving newer
+helper history without hiding a genuine clock rollback during suppression.
 Old history expires during suppression. DRM/rate baselines reset across demand
 and device generations and observed sleep/transition intervals.
 

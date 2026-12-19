@@ -22,6 +22,9 @@ Item {
   property var shell: null
   property var runCommand: null
   property bool embedded: false
+  // Standalone/embedded/test stores start ready; Service.qml sets this to
+  // false until the first bar widget delivers saved settings.
+  property bool settingsReady: true
 
   readonly property var processApps: appResolver
   Components.ProcessApps {
@@ -83,6 +86,7 @@ Item {
   readonly property string temperatureUnit: cfg.temperatureUnit
 
   onCfgChanged: {
+    if (!cfg.amdBackgroundHistory) amdBgSuppressed = false
     if (gpuListReady && sysInfoReady) reconcileGpuTopology()
     Qt.callLater(migrateDevicePins)
   }
@@ -99,6 +103,7 @@ Item {
     // edit clears its unchanged ID through the same typed writer.
     var reset = Model.devicePolicyResetPatch(Model.readSettings(settingsRaw), Model.readSettings(incoming))
     settingsRaw = incoming
+    settingsReady = true
     pendingSettings = null
     pendingSettingsTimer.stop()
     if (Object.keys(reset).length > 0) persistSettings(reset)
@@ -189,6 +194,7 @@ Item {
   property int openPanels: 0
   property int expandedProcessViewers: 0
   property bool idle: false
+  property bool sessionLocked: false
 
   function setViewer(id, state) {
     var next = {}
@@ -204,12 +210,13 @@ Item {
 
   function recomputeViewers() {
     var seg = 0, gpuTab = 0, gpuPower = 0, cpuTab = 0, memTab = 0, diskTab = 0, netTab = 0, hardwareTab = 0, open = 0, expanded = 0
-    var total = 0, active = 0
+    var total = 0, active = 0, lockedCount = 0
     for (var k in viewers) {
       var v = viewers[k]
       if (!v) continue
       total++
       if (!v.idle) active++
+      if (v.locked) lockedCount++
       if (v.gpuSegment) seg++
       if (v.gpuTab) gpuTab++
       if (v.open && v.cpuTab) cpuTab++
@@ -223,6 +230,7 @@ Item {
       if (v.open) open++
       if (v.open && v.expandedProcesses && (v.cpuTab || v.memTab || v.diskTab)) expanded++
     }
+    var prevStreamInterval = streamIntervalMs
     updatingViewers = true
     gpuSegmentViewers = seg
     gpuTabViewers = gpuTab
@@ -235,8 +243,12 @@ Item {
     expandedProcessViewers = expanded
     openPanels = open
     idle = total > 0 && active === 0 && open === 0
+    sessionLocked = total > 0 && lockedCount === total && open === 0
     updatingViewers = false
+    updateGpuControl()
+    reconcileGpuHelpers()
     reconcileNvidia()
+    if (streamIntervalMs !== prevStreamInterval) restartStream()
   }
 
   // Private, leased control is the common demand decision for all AMD readers.
@@ -245,59 +257,119 @@ Item {
   readonly property string gpuControlPath: gpuControlDirectory + "/control"
   property bool gpuControlReady: false
   property bool gpuStoreReady: false
+  property bool gpuControlWriteFailed: false
+  property double gpuControlLastLeaseExpiryMs: 0
+  property double gpuControlPendingExpiryMs: 0
+  property bool streamGpuDisabled: false
   readonly property bool gpuControlNeeded: !!((gpu && (gpu.vendor === "amd" || gpu.vendor === "intel"))
     || (integratedGpu && integratedGpu.vendor === "amd"))
   readonly property bool integratedControlWanted: !!(integratedGpu && integratedGpu.vendor === "amd"
     && !sameAmdDevice && cpuTabViewers > 0)
   onGpuControlNeededChanged: if (gpuStoreReady) ensureGpuControlDirectory()
-  onCpuTabViewersChanged: if (cpuTabViewers === 0) {
-    igpuProc.stop()
-    integratedGpuCollectionState = "held"
-  }
+  onCpuTabViewersChanged: if (!updatingViewers) reconcileGpuHelpers()
   property int gpuControlGeneration: 1
   property string gpuControlLastSignature: ""
   property double gpuPolicyNowMs: 0
   property string gpuControlError: ""
+  property double amdBgNotBeforeMs: 0
+  property double amdLastAttemptMs: 0
+  property int amdLastBgIntervalMs: 10000
+  property bool amdBgGuardPending: false
+  property bool amdBgSuppressed: false
   // Hardware needs stream watts only. Keep DRM process sampling separate.
   readonly property bool amdDemand: gpuSegmentViewers > 0 || gpuTabViewers > 0 || gpuPowerViewers > 0
   readonly property bool sameAmdDevice: !!(gpu && integratedGpu && gpu.vendor === "amd"
     && integratedGpu.vendor === "amd" && gpu.deviceId === integratedGpu.deviceId && gpu.path === integratedGpu.path)
+  readonly property bool amdLiveDemand: amdDemand || (sameAmdDevice && cpuTabViewers > 0)
+  readonly property bool amdBackgroundWanted: settingsReady && !sessionLocked && !amdLiveDemand
+    && cfg.amdBackgroundHistory && !!(gpu && gpu.vendor === "amd")
+  readonly property int amdControlDemand: amdLiveDemand ? 1 : amdBackgroundWanted ? 2 : 0
   readonly property string gpuControlSignature: Model.gpuControlSignature(gpu,
     integratedGpu && integratedGpu.vendor === "amd" && !sameAmdDevice ? integratedGpu : null,
-    amdDemand || (sameAmdDevice && cpuTabViewers > 0), integratedControlWanted)
-  onGpuControlSignatureChanged: updateGpuControl()
+    amdControlDemand, integratedControlWanted)
+  onGpuControlSignatureChanged: if (!updatingViewers) updateGpuControl()
+
+  function recordAmdAttempt(attemptMs, deadlineMs) {
+    if (!gpu || gpu.vendor !== "amd") return
+    var attempt = Math.floor(Number(attemptMs) || 0)
+    var deadline = Math.floor(Number(deadlineMs) || 0)
+    var changed = false
+    if (attempt > amdLastAttemptMs) {
+      amdLastAttemptMs = attempt
+      changed = true
+    }
+    var minFromAttempt = amdLastAttemptMs > 0 ? amdLastAttemptMs + Math.max(amdLastBgIntervalMs, 10000) : 0
+    var targetDeadline = Math.max(deadline, minFromAttempt)
+    if (targetDeadline > amdBgNotBeforeMs) {
+      amdBgNotBeforeMs = targetDeadline
+      changed = true
+    }
+    if (changed) writeGpuControl()
+  }
+
+  function writeGpuControl() {
+    ensureGpuControlDirectory()
+    if (!gpuControlReady) return false
+    if (!gpuControlNeeded) {
+      // Revoke the last device immediately when switching to NVIDIA/none;
+      // its control file then needs no periodic writes.
+      gpuControlPendingExpiryMs = 0
+      try {
+        gpuControlFile.setText("")
+        return !gpuControlWriteFailed
+      } catch (e) {
+        gpuControlWriteFailed = true
+        gpuControlError = "GPU collection control is unavailable"
+        return false
+      }
+    }
+    var nowMs = currentGpuTimeMs()
+    if (!(nowMs > 0)) return false
+    var expires = Math.floor(nowMs) + 6000
+    var effectiveDemand = amdBgGuardPending ? 0 : amdControlDemand
+    gpuControlPendingExpiryMs = expires
+    try {
+      gpuControlFile.setText(Model.gpuControlText(gpuControlGeneration, expires,
+        gpu, integratedGpu && integratedGpu.vendor === "amd" && !sameAmdDevice ? integratedGpu : null,
+        effectiveDemand, integratedControlWanted, amdBgNotBeforeMs, amdLastAttemptMs))
+      return !gpuControlWriteFailed
+    } catch (e) {
+      gpuControlWriteFailed = true
+      gpuControlError = "GPU collection control is unavailable"
+      return false
+    }
+  }
 
   function updateGpuControl() {
     if (gpuControlSignature !== gpuControlLastSignature) {
       var previous = Model.safeJson(gpuControlLastSignature)
-      var wasWanted = previous && previous[6] === true
+      var prevDemand = previous ? (previous[6] === true ? 1 : Number(previous[6]) || 0) : 0
       gpuControlLastSignature = gpuControlSignature
       gpuControlGeneration++
       discreteDrmPrev = null
+      discreteDrmSnap = null
       igpuDrmPrev = null
       gpuProcessRows = []
       if (gpu && gpu.vendor === "amd") {
         clearAmdHelper()
-        amdCollectionState = amdDemand || (sameAmdDevice && cpuTabViewers > 0) ? "waiting" : "held"
+        if (amdControlDemand === 1) {
+          amdCollectionState = "waiting"
+        } else {
+          amdCollectionState = "held"
+          if (amdControlDemand === 2 && amdLastAttemptMs > 0) {
+            var target = amdLastAttemptMs + Math.max(amdLastBgIntervalMs, 10000)
+            if (target > amdBgNotBeforeMs) amdBgNotBeforeMs = target
+          }
+        }
       }
-      if (!amdDemand) { discreteGpuProc.stop(); if (wasWanted) markGpuGap(Date.now() / 1000) }
+      if (!amdDemand) {
+        discreteGpuProc.stop()
+        if (prevDemand > 0 && amdControlDemand === 0) markGpuGap(Date.now() / 1000)
+      }
       if (cpuTabViewers === 0) igpuProc.stop()
+      reconcileGpuHelpers()
     }
-    ensureGpuControlDirectory()
-    if (!gpuControlReady) return
-    if (!gpuControlNeeded) {
-      // Revoke the last device immediately when switching to NVIDIA/none;
-      // its control file then needs no periodic writes.
-      gpuControlFile.setText("")
-      return
-    }
-    if (!(gpuPolicyNowMs > 0)) return
-    try {
-      gpuControlFile.setText(Model.gpuControlText(gpuControlGeneration, gpuPolicyNowMs + 3000,
-        gpu, integratedGpu && integratedGpu.vendor === "amd" && !sameAmdDevice ? integratedGpu : null,
-        amdDemand || (sameAmdDevice && cpuTabViewers > 0), integratedControlWanted))
-      gpuControlError = ""
-    } catch (e) { gpuControlError = "GPU collection control is unavailable" }
+    writeGpuControl()
   }
 
   function ensureGpuControlDirectory() {
@@ -333,18 +405,38 @@ Item {
     id: gpuControlFile
     path: store.gpuControlPath
     atomicWrites: true
+    blockWrites: true
     printErrors: false
-    onSaveFailed: store.gpuControlError = "GPU collection control is unavailable"
+    onSaved: {
+      store.gpuControlWriteFailed = false
+      store.gpuControlError = ""
+      if (store.gpuControlPendingExpiryMs > 0)
+        store.gpuControlLastLeaseExpiryMs = store.gpuControlPendingExpiryMs
+      if (store.streamGpuDisabled) {
+        store.streamGpuDisabled = false
+        Qt.callLater(store.restartStream)
+      }
+    }
+    onSaveFailed: {
+      store.gpuControlWriteFailed = true
+      store.gpuControlError = "GPU collection control is unavailable"
+    }
   }
   FileView {
     id: policyUptime
-    path: store.gpuControlNeeded ? "/proc/uptime" : ""
+    path: store.gpuControlNeeded ? (Quickshell.env("QUADRANT_UPTIME_PATH") || "/proc/uptime") : ""
     printErrors: false
     onLoaded: {
       var value = Number(text().split(" ")[0]) * 1000
       if (isFinite(value) && value > 0) {
         gpuPolicyElapsed.restartMs()
         store.gpuPolicyNowMs = value
+        if (store.amdBgGuardPending) {
+          var nowMs = Math.floor(value)
+          store.amdLastAttemptMs = Math.max(store.amdLastAttemptMs, nowMs)
+          store.amdBgNotBeforeMs = Math.max(store.amdBgNotBeforeMs, nowMs + Math.max(store.amdLastBgIntervalMs, 10000))
+          store.amdBgGuardPending = false
+        }
         store.updateGpuControl()
       }
     }
@@ -367,6 +459,7 @@ Item {
   }
   onAmdCollectionStateChanged: {
     if (amdCollectionState !== "fresh") { clearAmdHelper(); discreteGpuProc.stop() }
+    if (!updatingViewers) reconcileGpuHelpers()
   }
   property string amdCollectionState: "waiting"
   property string amdPowerState: "unknown"
@@ -387,6 +480,32 @@ Item {
     ? Model.gpuReadingLabel(integratedGpuCollectionState, integratedGpuPowerState,
         integratedGpuAcquiredMs, gpuPolicyNowMs, Math.max(6000, panelIntervalMs * 3)) : ""
 
+  function recordGpuLongGap(hourAt) {
+    if (!gpu) return
+    gpuLong = adoptLoaded("gpu", gpuSeriesIdentity, gpu.card)
+    if (gpuLong.length === 0) {
+      var bucket = Math.floor(hourAt / longBucketS) * longBucketS
+      pendingLiveGapBucket = Math.max(pendingLiveGapBucket, bucket)
+      if (!gpuHistoryLoadSettled) pendingSavedGapBucket = Math.max(pendingSavedGapBucket, bucket)
+      return
+    }
+    gpuLong = Model.pushBucketGap(gpuLong, hourAt, longBucketS, longWindowS)
+  }
+
+  function pushGpuLongPoint(point, ts) {
+    if (!gpu) return
+    var base = adoptLoaded("gpu", gpuSeriesIdentity, gpu.card)
+    var start = Math.floor(ts / longBucketS) * longBucketS
+    var liveGap = pendingLiveGapBucket
+    pendingLiveGapBucket = -1
+    if (liveGap >= 0 && base.length > 0 && liveGap >= base[base.length - 1].t && liveGap <= start)
+      base = Model.pushBucketGap(base, liveGap, longBucketS, longWindowS)
+    var next = Model.pushBucket(base, point, ts, longBucketS, longWindowS)
+    if (liveGap >= 0 && next.length === 1 && next[0].t === start && liveGap <= start && next[0].gap !== 1)
+      next[0] = Object.assign({}, next[0], { bb: 1 })
+    gpuLong = next
+  }
+
   function markGpuGap(ts, observedMs) {
     if (!gpu || gpu.vendor !== "amd") return
     var mono = observedMs > 0 ? observedMs : currentGpuTimeMs()
@@ -404,46 +523,125 @@ Item {
     gpuGapMs = Math.max(gpuGapMs, mono)
     lastGpuHistoryMs = Math.max(lastGpuHistoryMs, mono)
     gpuHistory = Model.pushHistoryGap(gpuHistory, minuteAt, 60, historyLimit * 3)
-    gpuLong = Model.pushBucketGap(gpuLong, hourAt, longBucketS, longWindowS)
+    recordGpuLongGap(hourAt)
   }
 
-  function acceptAmdStream(reading, observedAt, observedMs) {
+  function acceptAmdStream(reading, observedAt, observedMs, rawReading) {
     if (!gpu || gpu.vendor !== "amd") return
-    if (!reading || reading.generation !== gpuControlGeneration || reading.path !== gpu.path) {
+    if (!reading) {
+      // Distinguish an in-flight packet from a prior generation/device handoff
+      // from a genuine missing/expired/invalid control fail-closed response.
+      if (rawReading && rawReading.kind === "amd"
+          && (rawReading.generation !== gpuControlGeneration || rawReading.path !== gpu.path)) {
+        amdCollectionState = amdDemand ? "waiting" : "held"
+        return
+      }
       amdCollectionState = amdDemand ? "waiting" : "held"
-      if (amdDemand) markGpuGap(observedAt || Date.now() / 1000, observedMs)
+      if (amdControlDemand > 0) markGpuGap(observedAt || Date.now() / 1000, observedMs)
       return
     }
-    if (reading.state === "fresh" && !Model.gpuReadingAfterGap(reading, gpuGapMs, gpuGapAt)) return
-    amdCollectionState = reading.state
-    amdPowerState = reading.pm
-    if (sameAmdDevice && cpuTabViewers > 0) {
-      integratedGpuCollectionState = reading.state
-      integratedGpuPowerState = reading.pm
+    if (reading.generation !== gpuControlGeneration || reading.path !== gpu.path) {
+      amdCollectionState = amdDemand ? "waiting" : "held"
+      return
     }
-    if (reading.state === "fresh" && reading.acquiredAt > 0 && reading.acquiredMs > 0) {
-      amdStreamReading = reading
-      if (sameAmdDevice && cpuTabViewers > 0) { integratedGpuLive = reading; integratedGpuAcquiredMs = reading.acquiredMs }
-      if (reading.busy !== null && reading.busy !== undefined) recordAmdHistory(reading, reading.sequence)
-    } else {
+    var reportedInterval = reading.bgIntervalMs > 0 ? reading.bgIntervalMs : (reading.intervalMs > 0 ? reading.intervalMs : 0)
+    if (reportedInterval > 0) {
+      var prevInterval = amdLastBgIntervalMs
+      amdLastBgIntervalMs = reportedInterval
+      if (reportedInterval > prevInterval && amdLastAttemptMs > 0)
+        recordAmdAttempt(amdLastAttemptMs, amdLastAttemptMs + reportedInterval)
+    }
+    if (reading.nextBgMs > 0 || (reading.acquiredMs > 0 && (reading.state === "fresh" || reading.state === "background" || reading.state === "failed")))
+      recordAmdAttempt(reading.acquiredMs > 0 ? reading.acquiredMs : 0, reading.nextBgMs > 0 ? reading.nextBgMs : 0)
+
+    if (reading.state === "cooldown") {
+      amdPowerState = reading.pm
+      amdBgSuppressed = false
+      if (!amdDemand) amdCollectionState = "held"
+      return
+    }
+    if (reading.state === "background") {
+      if (!Model.gpuReadingAfterGap(reading, gpuGapMs, gpuGapAt)) return
+      amdPowerState = reading.pm
+      amdBgSuppressed = false
+      if (!amdDemand) amdCollectionState = "held"
+      if (!(reading.acquiredAt > 0) || !(reading.acquiredMs > 0) || !reading.sequence) {
+        markGpuGap(observedAt || Date.now() / 1000, observedMs)
+        return
+      }
+      var bgHasBusy = reading.busy !== null && reading.busy !== undefined
+      var bgVramPct = Model.gpuVramPct(reading)
+      if (bgHasBusy || bgVramPct !== null)
+        recordAmdHistory(reading, reading.sequence, Math.max(reading.intervalMs || 10000, streamIntervalMs))
+      else
+        markGpuGap(observedAt || Date.now() / 1000, observedMs)
+      return
+    }
+    if (reading.state === "fresh") {
+      if (!Model.gpuReadingAfterGap(reading, gpuGapMs, gpuGapAt)) return
+      amdCollectionState = "fresh"
+      amdPowerState = reading.pm
+      if (reading.bgEligible === false && cfg.amdBackgroundHistory) amdBgSuppressed = true
+      else if (reading.bgEligible === true) amdBgSuppressed = false
+      if (sameAmdDevice && cpuTabViewers > 0) {
+        integratedGpuCollectionState = reading.state
+        integratedGpuPowerState = reading.pm
+      }
+      if (reading.acquiredAt > 0 && reading.acquiredMs > 0) {
+        amdStreamReading = reading
+        if (sameAmdDevice && cpuTabViewers > 0) { integratedGpuLive = reading; integratedGpuAcquiredMs = reading.acquiredMs }
+        var hasBusy = reading.busy !== null && reading.busy !== undefined
+        if (hasBusy || Model.gpuVramPct(reading) !== null) recordAmdHistory(reading, reading.sequence, 0)
+      } else {
+        discreteDrmPrev = null
+        discreteDrmSnap = null
+        gpuProcessRows = []
+        markGpuGap(observedAt || Date.now() / 1000, observedMs)
+      }
+      return
+    }
+    if (reading.state === "held") {
+      if (reading.bgReason === "pm" && cfg.amdBackgroundHistory) amdBgSuppressed = true
+      amdCollectionState = "held"
+      amdPowerState = reading.pm
       discreteDrmPrev = null
+      discreteDrmSnap = null
       gpuProcessRows = []
       markGpuGap(observedAt || Date.now() / 1000, observedMs)
+      return
     }
+    amdCollectionState = (reading.state === "sleeping" || reading.state === "transitioning") ? reading.state : "failed"
+    amdPowerState = reading.pm
+    if (sameAmdDevice && cpuTabViewers > 0) {
+      integratedGpuCollectionState = amdCollectionState
+      integratedGpuPowerState = reading.pm
+    }
+    discreteDrmPrev = null
+    discreteDrmSnap = null
+    gpuProcessRows = []
+    markGpuGap(observedAt || Date.now() / 1000, observedMs)
   }
 
-  function recordAmdHistory(reading, sequence) {
+  function recordAmdHistory(reading, sequence, backgroundIntervalMs) {
     if (!sequence || !Model.gpuReadingAfterGap(reading, gpuGapMs, gpuGapAt)) return
     var source = sequence.indexOf("helper:") === 0 ? "helper" : "stream"
     if (gpuSourceSequences[source] === sequence || reading.acquiredMs < lastGpuHistoryMs) return
+    var busyVal = reading.busy !== null && reading.busy !== undefined ? reading.busy : null
+    var vramVal = Model.gpuVramPct(reading)
+    if (busyVal === null && vramVal === null) return
     var sequences = Object.assign({}, gpuSourceSequences)
     sequences[source] = sequence
     gpuSourceSequences = sequences
     lastGpuHistoryMs = reading.acquiredMs
-    var point = { b: reading.busy, v: Model.gpuVramPct(reading) }
-    gpuHistory = Model.pushTimedWindow(gpuHistory, point, reading.acquiredAt, 60, historyLimit * 3)
-    gpuLong = Model.pushBucket(adoptLoaded("gpu", gpuSeriesIdentity, gpu.card), point,
-      reading.acquiredAt, longBucketS, longWindowS)
+    var finePoint = { b: busyVal, v: vramVal }
+    var longPoint = { b: busyVal, v: vramVal }
+    var bgMs = Number(backgroundIntervalMs) || 0
+    if (bgMs > 0) {
+      finePoint._cadenceS = bgMs / 1000
+      if (bgMs > 17000) longPoint._cadenceS = bgMs / 1000
+    }
+    gpuHistory = Model.pushTimedWindow(gpuHistory, finePoint, reading.acquiredAt, 60, historyLimit * 3)
+    pushGpuLongPoint(longPoint, reading.acquiredAt)
   }
 
   // ---- derived bar lists -----------------------------------------------
@@ -560,13 +758,41 @@ Item {
     }
     return false
   }
-  readonly property bool discretePollWanted: {
+  // Committed helper demand properties reconciled atomically so sequential
+  // viewer assignments cannot cause intermediate timer restarts or clear DRM baselines.
+  property bool discretePollWanted: false
+  property bool igpuPollWanted: false
+  function computeDiscretePollWanted() {
     if (!gpu || !gpu.path) return false
     if (gpu.vendor !== "amd" && gpu.vendor !== "intel") return false
     if (gpu.vendor === "amd" && amdCollectionState !== "fresh") return false
     if (gpuTabViewers > 0) return true
     return drmSampleable && gpuSegmentViewers > 0
   }
+  function reconcileGpuHelpers() {
+    var nextDiscrete = computeDiscretePollWanted()
+    var nextIgpu = igpuSampleable && cpuTabViewers > 0
+    if (nextDiscrete !== discretePollWanted) {
+      discretePollWanted = nextDiscrete
+      if (!nextDiscrete) {
+        discreteGpuProc.stop()
+        discreteDrmPrev = null
+        discreteDrmSnap = null
+        gpuProcessRows = []
+        if (gpu && gpu.vendor === "amd") clearAmdHelper()
+      }
+    }
+    if (nextIgpu !== igpuPollWanted) {
+      igpuPollWanted = nextIgpu
+      if (!nextIgpu) {
+        igpuProc.stop()
+        igpuDrmPrev = null
+        if (integratedGpu && integratedGpu.vendor === "amd") integratedGpuCollectionState = "held"
+      }
+    }
+  }
+  onIgpuSampleableChanged: if (!updatingViewers) reconcileGpuHelpers()
+  onGpuChanged: if (!updatingViewers) reconcileGpuHelpers()
 
   // GPU segment value: { pct, estimated } or null. The stream's sysfs
   // busy wins; the DRM overlay only stands in when the stream has none.
@@ -624,6 +850,7 @@ Item {
   readonly property string diskRuntimeKey: effectiveDisk ? diskIdentity + ":" + effectiveDisk : ""
   property string diskSeriesIdentity: ""
   property string gpuSeriesIdentity: ""
+  property string gpuSeriesVendor: ""
   readonly property bool pinnedDisk: diskDeviceId !== "" || (diskDevice !== "auto" && diskDevice !== "")
   readonly property string diskDeviceError: {
     if (!pinnedDisk || !diskInfoReady) return ""
@@ -675,6 +902,10 @@ Item {
   }
 
   function handleParsedSample(s) {
+    var rawGpu = s.gpu
+    if (s.gpu && (!gpu || s.gpu.kind !== gpu.vendor || s.gpu.generation !== gpuControlGeneration || s.gpu.path !== gpu.path)) {
+      s = Object.assign({}, s, { gpu: null })
+    }
     var dt = prevSample ? s.ts - prevSample.ts : 0
     var pct = Model.cpuDelta(prevSample ? prevSample.cpu : null, s.cpu)
     cpuPct = pct
@@ -741,7 +972,7 @@ Item {
     streamLive = true
     lastSampleAtMs = Date.now()
     streamError = ""
-    if (gpu && gpu.vendor === "amd") acceptAmdStream(s.gpu, s.ts, s.uptimeS * 1000)
+    if (gpu && gpu.vendor === "amd") acceptAmdStream(s.gpu, s.ts, s.uptimeS * 1000, rawGpu)
     else if (nvidiaSelected) observeNvidiaTime(s.uptimeS * 1000)
     else recordGpuHistory(s.ts)
     historyDirty = true
@@ -766,22 +997,46 @@ Item {
     gpuLong = Model.pushBucket(adoptLoaded("gpu", gpuSeriesIdentity, gpu.card), point, ts, longBucketS, longWindowS)
   }
 
+  function prepareAmdStreamRestart() {
+    if (!gpu || gpu.vendor !== "amd") return
+    var nowMs = currentGpuTimeMs()
+    if (nowMs > 0) {
+      if (amdControlDemand > 0 || gpuControlLastLeaseExpiryMs > 0)
+        recordAmdAttempt(nowMs, nowMs + Math.max(amdLastBgIntervalMs, 10000))
+      else
+        writeGpuControl()
+    } else {
+      amdBgGuardPending = true
+      writeGpuControl()
+      policyUptime.reload()
+    }
+    // Demand-independent stale-lease safeguard: if writing the latest control
+    // failed while a prior lease may still be valid on disk, launch the
+    // replacement without --control so non-GPU metrics continue safely.
+    if (gpuControlWriteFailed && gpuControlLastLeaseExpiryMs > 0)
+      streamGpuDisabled = true
+  }
+
   function restartStream() {
     // Initial settings/topology bindings can fire before the process starts.
     // Only a live process will emit the exit that consumes this flag.
-    if (streamProc.running) streamProc.intentionalStop = true
+    if (streamProc.running) {
+      prepareAmdStreamRestart()
+      streamProc.intentionalStop = true
+    }
     streamProc.running = false
     streamLive = false
     streamRelaunchTimer.restart()
   }
 
-  onStreamIntervalMsChanged: restartStream()
+  onStreamIntervalMsChanged: if (!updatingViewers) restartStream()
 
 
   Process {
     id: streamProc
     property bool intentionalStop: false
     command: {
+      if (store.streamGpuDisabled) return [store.streamScript, String(store.streamIntervalMs)]
       return [store.streamScript, String(store.streamIntervalMs), "--control", store.gpuControlPath]
     }
     running: true
@@ -789,8 +1044,6 @@ Item {
       onRead: function (line) {
         var data = Model.parseStreamLine(line)
         if (!data) return
-        if (data.gpu && (!store.gpu || data.gpu.generation !== store.gpuControlGeneration || data.gpu.path !== store.gpu.path))
-          data.gpu = null
         store.handleParsedSample(data)
       }
     }
@@ -805,6 +1058,7 @@ Item {
       if (streamProc.intentionalStop) {
         streamProc.intentionalStop = false
       } else {
+        store.prepareAmdStreamRestart()
         if (store.streamError === "")
           store.streamError = "System sampler exited with code " + exitCode
         streamCrashTimer.restart()
@@ -824,6 +1078,7 @@ Item {
       if (!streamProc.running) return
       var reference = store.lastSampleAtMs > store.streamStartedAtMs ? store.lastSampleAtMs : store.streamStartedAtMs
       if (reference > 0 && Date.now() - reference <= interval) return
+      store.prepareAmdStreamRestart()
       store.streamLive = false
       store.streamError = "System sampler stopped producing data; restarting"
       streamProc.signal(15)
@@ -889,11 +1144,31 @@ Item {
     nvidiaGpu = null
     nvidiaPm = ""
     nvidiaCollectionState = "waiting"
+    amdStreamReading = null
+    amdHeldReading = null
+    gpuGapMs = 0
+    gpuGapAt = 0
+    amdBgNotBeforeMs = 0
+    amdLastAttemptMs = 0
+    amdLastBgIntervalMs = 10000
+    amdBgGuardPending = false
+    amdBgSuppressed = false
+    amdCollectionState = "waiting"
+    amdPowerState = "unknown"
+    amdHelperError = ""
+    gpuSourceSequences = ({})
+    lastGpuHistoryMs = 0
     gpu = next
     var tag = Model.gpuHistoryTag(next)
     if (tag) {
-      if (gpuSeriesIdentity !== tag) { gpuHistory = []; gpuLong = [] }
+      if (gpuSeriesIdentity !== tag || (gpuSeriesVendor !== "" && next && gpuSeriesVendor !== next.vendor)) {
+        gpuHistory = []
+        gpuLong = []
+        pendingLiveGapBucket = -1
+        pendingSavedGapBucket = -1
+      }
       gpuSeriesIdentity = tag
+      gpuSeriesVendor = next ? next.vendor : ""
     }
     discreteGpuLive = null
     discreteDrmPrev = null
@@ -909,16 +1184,8 @@ Item {
       clean.gpu = null
       sample = clean
     }
-    amdStreamReading = null
-    amdHeldReading = null
-    gpuGapMs = 0
-    gpuGapAt = 0
-    amdCollectionState = "waiting"
-    amdPowerState = "unknown"
-    amdHelperError = ""
-    gpuSourceSequences = ({})
-    lastGpuHistoryMs = 0
     updateGpuControl()
+    reconcileGpuHelpers()
   }
 
   function setIntegratedGpu(next) {
@@ -930,7 +1197,8 @@ Item {
     integratedGpuAcquiredMs = 0
     integratedGpuCollectionState = "waiting"
     updateGpuControl()
-    if (igpuSampleable && cpuTabViewers > 0) pollIgpu()
+    reconcileGpuHelpers()
+    if (igpuPollWanted) pollIgpu()
   }
 
   function selectGpu(value) {
@@ -952,6 +1220,7 @@ Item {
   // no longer the source of truth; drop it so it cannot go stale.
   onDrmSampleableChanged: {
     if (!drmSampleable && gpuTabViewers === 0) discreteGpuLive = null
+    if (!updatingViewers) reconcileGpuHelpers()
   }
 
   function applyGpuList(text) {
@@ -1284,7 +1553,7 @@ Item {
     if (!nvidiaSelected) return
     var ts = Date.now() / 1000
     gpuHistory = Model.pushHistoryGap(gpuHistory, ts, 60, historyLimit)
-    gpuLong = Model.pushBucketGap(gpuLong, ts, longBucketS, longWindowS)
+    recordGpuLongGap(ts)
     historyDirty = true
   }
   function invalidateNvidia() {
@@ -1333,7 +1602,7 @@ Item {
     nvidiaApps = nvidiaDetailReady ? Model.parseNvidiaApps(data.apps) : []
     var point = { b: reading.utilPct, v: Model.gpuVramPct(reading) }
     gpuHistory = Model.pushTimedWindow(gpuHistory, point, data.ts, 60, historyLimit)
-    gpuLong = Model.pushBucket(adoptLoaded("gpu", gpuSeriesIdentity, gpu.card), point, data.ts, longBucketS, longWindowS)
+    pushGpuLongPoint(point, data.ts)
     historyDirty = true
   }
 
@@ -1422,6 +1691,14 @@ Item {
         discreteDrmPrev = snap
         discreteDrmSnap = snap
       }
+    } else {
+      if (which === "igpu") {
+        igpuDrmPrev = null
+      } else {
+        gpuProcessRows = []
+        discreteDrmPrev = null
+        discreteDrmSnap = null
+      }
     }
     return Model.mergeGpuLive(live, busy, snap)
   }
@@ -1476,7 +1753,7 @@ Item {
     id: igpuTimer
     interval: store.panelIntervalMs
     repeat: true
-    running: store.igpuSampleable && store.cpuTabViewers > 0
+    running: store.igpuPollWanted
     onRunningChanged: if (running) store.pollIgpu()
     onTriggered: store.pollIgpu()
   }
@@ -1497,52 +1774,202 @@ Item {
     }
   }
 
+  function hasFreshNativeAmdStream() {
+    if (!gpu || gpu.vendor !== "amd" || amdCollectionState !== "fresh" || !amdStreamReading) return false
+    if (amdStreamReading.generation !== gpuControlGeneration || amdStreamReading.path !== gpu.path) return false
+    if (amdStreamReading.busy === null || amdStreamReading.busy === undefined) return false
+    if (!(amdStreamReading.acquiredMs > 0)) return false
+    var nowMs = currentGpuTimeMs()
+    if (nowMs > 0) {
+      var age = nowMs - amdStreamReading.acquiredMs
+      if (age < 0 || age > Math.max(6000, barIntervalMs * 3)) return false
+    }
+    return true
+  }
+
+  function hasReadableAmdFields(live) {
+    if (!live || typeof live !== "object") return false
+    return live.busy !== null || live.memBusy !== null || live.vramUsed !== null || live.vramTotal !== null
+      || live.tempC !== null || live.tempJunctionC !== null || live.powerW !== null
+      || live.clockMhz !== null || live.memoryClockMhz !== null
+      || (Array.isArray(live.engines) && live.engines.length > 0)
+  }
+
+  function clearDiscreteDrmState() {
+    clearAmdHelper()
+    discreteDrmPrev = null
+    discreteDrmSnap = null
+    gpuProcessRows = []
+  }
+
+  function failAmdHelper(message) {
+    amdHelperError = message
+    clearDiscreteDrmState()
+    if (hasFreshNativeAmdStream()) return
+    if (amdCollectionState === "sleeping" || amdCollectionState === "transitioning") return
+    amdCollectionState = "failed"
+    markGpuGap(Date.now() / 1000)
+  }
+
+  function isAmdPmFailure(pm) {
+    return typeof pm === "string" && pm !== ""
+      && pm !== "active" && pm !== "disabled" && pm !== "unavailable" && pm !== "unsupported"
+  }
+
   function applyDiscreteGpu(text) {
     var data = Model.safeJson(text)
-    if (!data || data.ok !== true) {
-      if (gpu && gpu.vendor === "amd") {
-        amdHelperError = "GPU sample failed"
-        amdCollectionState = "failed"
+    if (gpu && gpu.vendor === "intel") {
+      if (!data || data.ok !== true || data.vendor !== "intel") {
+        discreteGpuLive = null
         discreteDrmPrev = null
-        markGpuGap(Date.now() / 1000)
-      } else discreteGpuLive = null
-      return
-    }
-    if (data.vendor === "amd" && data.state) {
-      if (data.generation !== undefined && data.generation !== gpuControlGeneration) return
-      if (data.state === "fresh" && !Model.gpuReadingAfterGap({ acquiredMs: data.monoMs, acquiredAt: data.ts }, gpuGapMs, gpuGapAt)) return
-      amdCollectionState = data.state
-      amdPowerState = data.pm || "unavailable"
-      if (data.state !== "fresh") { clearAmdHelper(); discreteDrmPrev = null; gpuProcessRows = []; markGpuGap(Date.now() / 1000); return }
-      if (!(data.ts > 0) || !(data.monoMs > 0) || !isFinite(data.ts) || !isFinite(data.monoMs)) {
-        amdHelperError = "GPU acquisition time is unavailable"
-        amdCollectionState = "failed"
+        discreteDrmSnap = null
+        gpuProcessRows = []
         return
       }
-      amdHelperError = ""
+      var intelLive = Model.normalizeIntelGpu(Model.parseKeyValues(data.payload))
+      if (!intelLive) intelLive = { kind: "intel" }
+      discreteGpuLive = applyDrmOverlay(data, "discrete", intelLive)
+      gpuSampleAtMs = Date.now()
+      return
     }
-    var live = null
-    if (data.vendor === "intel") live = Model.normalizeIntelGpu(Model.parseKeyValues(data.payload))
-    else if (data.vendor === "amd") live = Model.normalizeAmdGpu(Model.parseKeyValues(data.payload))
-    if (!live) live = { kind: data.vendor || "" }
+    if (!gpu || gpu.vendor !== "amd") return
+    if (!data || data.ok !== true || data.vendor !== "amd"
+        || !/^(fresh|held|sleeping|transitioning|failed)$/.test(String(data.state || ""))) {
+      failAmdHelper("GPU sample failed")
+      return
+    }
+    if (data.generation !== undefined && data.generation !== gpuControlGeneration) return
+    if (data.state === "sleeping" || data.state === "transitioning") {
+      clearDiscreteDrmState()
+      amdCollectionState = data.state
+      amdPowerState = data.pm || "unavailable"
+      markGpuGap(Date.now() / 1000)
+      return
+    }
+    if (data.state === "failed") {
+      if (isAmdPmFailure(data.pm)) {
+        clearDiscreteDrmState()
+        if (amdCollectionState !== "sleeping" && amdCollectionState !== "transitioning") {
+          amdCollectionState = "failed"
+          amdPowerState = data.pm
+          markGpuGap(Date.now() / 1000)
+        }
+        return
+      }
+      failAmdHelper("GPU sample failed")
+      return
+    }
+    if (data.state === "held") {
+      clearDiscreteDrmState()
+      if (hasFreshNativeAmdStream()) return
+      if (amdCollectionState !== "sleeping" && amdCollectionState !== "transitioning") {
+        amdCollectionState = "held"
+        amdPowerState = data.pm || amdPowerState
+        markGpuGap(Date.now() / 1000)
+      }
+      return
+    }
+    // data.state === "fresh": validate timestamps and payload BEFORE pre-gap check.
+    if (typeof data.ts !== "number" || !isFinite(data.ts) || !(data.ts > 0)
+        || typeof data.monoMs !== "number" || !isFinite(data.monoMs) || !(data.monoMs > 0)) {
+      failAmdHelper("GPU acquisition time is unavailable")
+      return
+    }
+    if (typeof data.payload !== "string") {
+      failAmdHelper("GPU sample failed")
+      return
+    }
+    if (!Model.gpuReadingAfterGap({ acquiredMs: data.monoMs, acquiredAt: data.ts }, gpuGapMs, gpuGapAt)) return
+    var live = Model.normalizeAmdGpu(Model.parseKeyValues(data.payload))
+    var snap = Model.parseDrmSnapshot(data.drm)
+    if (!hasReadableAmdFields(live) && !snap) {
+      failAmdHelper("GPU sample failed")
+      return
+    }
+    if (!live) live = { kind: "amd" }
     live = applyDrmOverlay(data, "discrete", live)
-    if (data.vendor === "amd" && data.state === "fresh") {
-      live.generation = data.generation
-      live.path = gpu.path
-      live.acquiredAt = data.ts
-      live.acquiredMs = data.monoMs
-      discreteGpuLive = live
-      // Native busy is the primary history feed. Otherwise the DRM helper
-      // supplies genuinely acquired points at its own cadence, once each.
-      if (!amdStreamReading || amdStreamReading.busy === null || amdStreamReading.busy === undefined)
-        recordAmdHistory(live, "helper:" + (data.sequence || data.ts))
-    } else discreteGpuLive = live
+    amdCollectionState = "fresh"
+    amdPowerState = data.pm || "unavailable"
+    amdHelperError = ""
+    live.generation = data.generation
+    live.path = gpu.path
+    live.acquiredAt = data.ts
+    live.acquiredMs = data.monoMs
+    discreteGpuLive = live
+    // Native busy is the primary history feed. Otherwise the DRM helper
+    // supplies genuinely acquired points at its own cadence, once each.
+    if (!amdStreamReading || amdStreamReading.busy === null || amdStreamReading.busy === undefined)
+      recordAmdHistory(live, "helper:" + (data.sequence || data.ts), 0)
     gpuSampleAtMs = Date.now()
   }
 
+  function finishDiscreteGpu() {
+    if (discreteGpuProc.collecting) return
+    var reply = discreteGpuProc.reply
+    var failed = discreteGpuProc.failedPass
+    var failMsg = discreteGpuProc.failMessage
+    var cancelled = discreteGpuProc.intentionalStop
+    var deviceKey = discreteGpuProc.activeDeviceKey
+    var launchMs = discreteGpuProc.activeLaunchMs
+    var matchesContext = discreteGpuProc.activeContext === discreteGpuProc.context
+
+    // Conservative AMD cooldown accounting runs for every settled attempt on
+    // the active physical device (including cancelled, timed-out, malformed,
+    // and obsolete helpers), trusting data.monoMs only for completely valid receipts.
+    if (gpu && gpu.vendor === "amd" && deviceKey === Model.gpuRuntimeKey(gpu)) {
+      var data = !failed && !cancelled ? Model.safeJson(reply) : null
+      var nonTelemetry = !!(data && data.ok === true && data.vendor === "amd"
+        && (data.state === "held" || data.state === "sleeping" || data.state === "transitioning"))
+      if (!nonTelemetry) {
+        var settlementMs = Math.floor(currentGpuTimeMs())
+        var trustedMono = 0
+        if (data && data.ok === true && data.vendor === "amd"
+            && Number.isSafeInteger(data.monoMs) && data.monoMs > 0
+            && (launchMs <= 0 || data.monoMs >= launchMs - 20)
+            && (settlementMs <= 0 || data.monoMs <= settlementMs + 1000)) {
+          if (data.state === "fresh"
+              && typeof data.ts === "number" && isFinite(data.ts) && data.ts > 0
+              && typeof data.payload === "string") {
+            var parsedLive = Model.normalizeAmdGpu(Model.parseKeyValues(data.payload))
+            var parsedSnap = Model.parseDrmSnapshot(data.drm)
+            if (hasReadableAmdFields(parsedLive) || parsedSnap) trustedMono = data.monoMs
+          } else if (data.state === "failed" && typeof data.pm === "string" && data.pm !== "") {
+            trustedMono = data.monoMs
+          }
+        }
+        var attemptMs = trustedMono > 0 ? trustedMono : settlementMs
+        if (attemptMs > 0) {
+          recordAmdAttempt(attemptMs, attemptMs + Math.max(amdLastBgIntervalMs, 10000))
+        } else {
+          amdBgGuardPending = true
+          writeGpuControl()
+          policyUptime.reload()
+        }
+      }
+    }
+
+    if (cancelled || !matchesContext || !discretePollWanted) return
+    if (failed) {
+      if (gpu && gpu.vendor === "amd") failAmdHelper("GPU helper " + failMsg)
+      else {
+        discreteGpuLive = null
+        discreteDrmPrev = null
+        discreteDrmSnap = null
+        gpuProcessRows = []
+      }
+      return
+    }
+    applyDiscreteGpu(reply)
+  }
+
   function pollDiscreteGpu() {
-    if (!discretePollWanted) return
+    if (!discretePollWanted || discreteGpuProc.collecting) return
     if (gpu.vendor === "amd" && !gpuControlReady) return
+    discreteGpuProc.reply = ""
+    discreteGpuProc.failedPass = false
+    discreteGpuProc.failMessage = ""
+    discreteGpuProc.activeDeviceKey = Model.gpuRuntimeKey(gpu)
+    discreteGpuProc.activeLaunchMs = Math.floor(currentGpuTimeMs())
     discreteGpuProc.run()
   }
 
@@ -1557,21 +1984,23 @@ Item {
 
   Components.Sampler {
     id: discreteGpuProc
+    property string reply: ""
+    property bool failedPass: false
+    property string failMessage: ""
+    property string activeDeviceKey: ""
+    property double activeLaunchMs: 0
     context: Model.gpuRuntimeKey(store.gpu) + (store.gpu && store.gpu.vendor === "amd" ? ":" + store.gpuControlGeneration : "")
     command: {
       if (!store.discretePollWanted) return [store.gpuStatsScript, "sample", "intel", "/sys/class/drm"]
       return [store.gpuStatsScript, "sample", store.gpu.vendor, store.gpu.path].concat(store.gpu.vendor === "amd" ? [store.gpuControlPath, String(store.gpuControlGeneration)] : [])
     }
-    onResult: function (text) {
-      if (activeContext === context && store.discretePollWanted) store.applyDiscreteGpu(text)
-    }
+    onResult: function (text) { reply = text }
     onFailed: function (message) {
-      if (activeContext !== context || !store.gpu || store.gpu.vendor !== "amd") return
-      store.amdCollectionState = "failed"
-      store.amdHelperError = "GPU helper " + message
-      store.discreteDrmPrev = null
-      store.markGpuGap(Date.now() / 1000)
+      failedPass = true
+      failMessage = message
+      if (running) stop()
     }
+    onSettled: Qt.callLater(store.finishDiscreteGpu)
   }
 
   // ---- panel process samplers (on demand) ------------------------------
@@ -1836,6 +2265,9 @@ Item {
   property var netLong: []
   property var diskLong: []
   property var loadedHistory: null
+  property bool gpuHistoryLoadSettled: false
+  property double pendingLiveGapBucket: -1
+  property double pendingSavedGapBucket: -1
   property double bootTime: 0
   property bool bootTimeReady: false
   property bool historyDirty: false
@@ -1861,14 +2293,55 @@ Item {
     var next = {}
     for (var k in loaded.series) if (k !== series) next[k] = loaded.series[k]
     loadedHistory = { series: next, tags: loaded.tags, version: loaded.version, saved: loaded.saved }
+    if (series === "gpu") gpuHistoryLoadSettled = true
+    var savedGap = series === "gpu" ? pendingSavedGapBucket : -1
+    if (series === "gpu") pendingSavedGapBucket = -1
     if (!Model.historySeriesMatches(loaded, series, String(tag || ""), String(legacyName || ""), bootTime)) return live
-    return Model.mergeBuckets(loaded.series[series], live)
+    var savedSeries = loaded.series[series]
+    var merged = Model.mergeBuckets(savedSeries, live)
+    if (series === "gpu" && savedGap >= 0 && merged.length > 0) {
+      if (live.length === 0) {
+        merged = Model.pushBucketGap(merged, savedGap, longBucketS, longWindowS)
+      } else if (savedGap < live[0].t) {
+        for (var i = 0; i < merged.length; i++) {
+          if (merged[i].t === live[0].t && merged[i].gap !== 1) {
+            merged = merged.slice()
+            merged[i] = Object.assign({}, merged[i], { bb: 1 })
+            break
+          }
+        }
+      } else if (savedGap === live[0].t) {
+        var hadMeasuredCoincident = savedSeries.some(function (b) { return b.t === live[0].t && b.gap !== 1 && b.n > 0 })
+        if (hadMeasuredCoincident) {
+          for (var j = 0; j < merged.length; j++) {
+            if (merged[j].t === live[0].t) {
+              merged = merged.slice()
+              var updated = Object.assign({}, merged[j], { gap: 1 })
+              delete updated.bb
+              delete updated.ba
+              delete updated._gapAfter
+              merged[j] = updated
+              break
+            }
+          }
+        }
+      }
+    }
+    return merged
   }
 
   function applyHistoryFile(text) {
     var parsed = Model.loadHistoryFile(Model.safeJson(text), Date.now() / 1000, longWindowS, longBucketS)
-    if (!parsed || !parsed.any) return
+    if (!parsed || !parsed.any) {
+      gpuHistoryLoadSettled = true
+      pendingSavedGapBucket = -1
+      return
+    }
     loadedHistory = parsed
+    if (!parsed.series.gpu || parsed.series.gpu.length === 0) {
+      gpuHistoryLoadSettled = true
+      pendingSavedGapBucket = -1
+    }
   }
 
   function saveHistory() {
@@ -1919,6 +2392,10 @@ Item {
     atomicWrites: true
     printErrors: false
     onLoaded: store.applyHistoryFile(text())
+    onLoadFailed: {
+      store.gpuHistoryLoadSettled = true
+      store.pendingSavedGapBucket = -1
+    }
   }
 
   Process {

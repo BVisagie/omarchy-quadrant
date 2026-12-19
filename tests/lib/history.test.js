@@ -112,9 +112,57 @@ test("sparse fields have independent denominators and transient counts", () => {
   assert.deepEqual(Model.pushBucket(saved.mem, {p: 12}, 104, 10, 3600), live);
   assert.deepEqual(Model.mergeBuckets(saved.mem, live), live);
   const savedGap = [{ t: 100, gap: 1, n: 3, p: 50 }];
-  assert.deepEqual(Model.pushBucket(savedGap, { p: 12 }, 104, 10, 3600), live);
+  // A permanently omitted saved bucket stays omitted on a coincident live sample.
+  assert.deepEqual(Model.historyFilePayload({ mem: Model.pushBucket(savedGap, { p: 12 }, 104, 10, 3600) }, {}, 104).mem,
+    [{ t: 100, n: 1, gap: 1, p: 12 }]);
+  // Resuming into an empty gap placeholder clears gap and marks bb:1 so real samples stay visible.
   const gapped = Model.pushBucket(Model.pushBucketGap(live, 112, 10, 3600), { p: 9 }, 114, 10, 3600);
-  assert.deepEqual(Model.historyFilePayload({ mem: gapped }, {}, 114).mem, [{ t: 100, n: 1, p: 12 }, { t: 110, gap: 1, n: 1, p: 9 }]);
+  assert.deepEqual(Model.historyFilePayload({ mem: gapped }, {}, 114).mem, [{ t: 100, n: 1, p: 12 }, { t: 110, n: 1, bb: 1, p: 9 }]);
+});
+
+test("persisted boundary markers survive mergeBuckets, sanitizeBuckets, and slow-cadence in-memory closure", () => {
+  // Closing an open bucket preserves _cadenceS in memory while stripping _counts/_gapAfter;
+  // historyFilePayload strips _cadenceS before persistence.
+  let slow = [];
+  for (const t of [100, 160, 220])
+    slow = Model.pushBucket(slow, { b: t / 10, _cadenceS: 60 }, t, 10, 3600);
+  assert.equal(slow.length, 3);
+  assert.ok(slow.every(b => b._cadenceS === 60), "closed in-memory buckets retain _cadenceS");
+  assert.equal("_counts" in slow[0], false);
+  assert.deepEqual(Model.graphRuns(slow, ["b"], 45), [{ start: 0, end: 2 }]);
+  assert.equal(Model.graphHoverIndex(slow, 130, 45, 5), 0);
+  const persisted = Model.historyFilePayload({ gpu: slow }, { gpu: "pci:test" }, 225);
+  assert.ok(persisted.gpu.every(b => !("_cadenceS" in b) && !("_counts" in b) && !("_gapAfter" in b)));
+
+  // _gapAfter is stripped even when _counts is absent (e.g. gap on loaded closed bucket).
+  const loadedClosed = [{ t: 100, n: 4, b: 25 }];
+  const withCloseGap = Model.pushBucketGap(loadedClosed, 105, 10, 3600);
+  assert.equal(withCloseGap[0].ba, 1);
+  assert.equal(withCloseGap[0]._gapAfter, 1);
+  const advanced = Model.pushBucket(withCloseGap, { b: 40 }, 112, 10, 3600);
+  assert.equal("_gapAfter" in advanced[0], false);
+  assert.equal(advanced[0].ba, 1);
+
+  // mergeBuckets preserves permanent omission when saved gap:1,n>0 overlaps empty live gap:1,n:0.
+  const mergedPerm = Model.mergeBuckets([{ t: 100, n: 3, b: 50, gap: 1 }], [{ t: 100, n: 0, gap: 1 }]);
+  assert.equal(mergedPerm[0].gap, 1);
+  assert.ok(mergedPerm[0].n > 0);
+  const afterLive = Model.pushBucket(mergedPerm, { b: 10 }, 106, 10, 3600);
+  assert.equal(afterLive[0].gap, 1, "permanent omission survives next measurement");
+
+  // mergeBuckets carries saved ba:1 / bb:1 onto coincident live bucket.
+  const mergedBa = Model.mergeBuckets([{ t: 100, n: 2, b: 10, ba: 1 }], [{ t: 100, n: 1, b: 20 }]);
+  assert.equal(mergedBa[0].gap, 1);
+  const mergedBb = Model.mergeBuckets([{ t: 100, n: 2, b: 10, bb: 1 }], [{ t: 100, n: 1, b: 20 }]);
+  assert.equal(mergedBb[0].bb, 1);
+  assert.equal(mergedBb[0].gap, undefined);
+
+  // sanitizeBuckets validates gap/bb/ba as binary 1 only and drops underscore keys.
+  const sanitized = Model.sanitizeBuckets([
+    { t: 100, n: 2, b: 10, bb: 1, ba: 2, gap: 0, _cadenceS: 60 },
+    { t: 110, n: 0, gap: 1, bb: 0 }
+  ], 120, 3600, 10, "gpu");
+  assert.deepEqual(sanitized, [{ t: 100, n: 2, b: 10, bb: 1 }, { t: 110, n: 0, gap: 1 }]);
 });
 
 test("system pressure survives disk switches and ignores invalid or legacy fields", () => {

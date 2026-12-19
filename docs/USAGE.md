@@ -173,7 +173,13 @@ In **Settings → Panel graphs**, choose aligned GPU plots or mirrored
 Network/Drives plots independently. GPU plots share time and a 0–100% scale;
 hovering either aligned plot moves both readouts. Cards without a VRAM
 percentage show only busy; a previously measured percentage in that card’s
-retained history keeps the series through a failed poll. In mirrored plots,
+retained history keeps the series through a failed poll. When no GPU bar
+segment is currently visible, the GPU history card shows a short note if
+background collection is unavailable (NVIDIA is always visibility-gated; AMD
+shows a note when **Background AMD GPU history** is off or when active runtime
+PM status or a bounded autosuspend delay cannot be confirmed). Background AMD
+history continues while an auto-hidden bar is hidden and pauses while the
+session is locked. In mirrored plots,
 down/read is above zero and up/write below it, with the same positive
 rate scale on each side. Overlays remain the compact default. See
 [graph layout comparisons](GRAPH_LAYOUTS.md).

@@ -36,6 +36,7 @@ time any setting is saved.
 | `integratedGpuDevice` | `"auto"` | Which card is integrated graphics: `auto` (Intel at `00:02.x` or a known AMD APU), `none` (treat all cards as dedicated), or a `cardN` (force that card to be integrated) |
 | `integratedGpuDeviceId` | `""` | Persistent integrated GPU pin, as a PCI address; takes precedence over `integratedGpuDevice`, including `auto` and `none` |
 | `diskFallbackWithoutGpu` | `true` | Substitute Drives at its saved position when a configured GPU is unavailable; default position is after Memory |
+| `amdBackgroundHistory` | `true` | AMD-only: record lightweight busy and VRAM history while hidden when runtime PM reports `active` (including auto-hidden bars), using a PM-safe target cadence of `max(10 s, autosuspend_delay_ms + 2 s)`. Skips collection when runtime PM reports sleep/transition, pauses while the session is locked, and never applies to NVIDIA |
 | `diskDevice` | `"auto"` | `auto` = physical disk backing `/` (LUKS/LVM folded), else the largest; or a sysfs name such as `nvme0n1` |
 | `diskDeviceId` | `""` | Persistent whole-disk pin, as a basename from `/dev/disk/by-id`; takes precedence over `diskDevice` |
 | `barPalette` | `"theme"` | `theme`, `heat`, or `vivid` (see [Bar](USAGE.md#bar)) |

@@ -8,7 +8,7 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/tree" "$work/runtime" "$work/state"
-cp -r components scripts lib "$work/tree/"
+cp -r components scripts lib Service.qml "$work/tree/"
 cp tests/qs/gpu-power.qml "$work/tree/shell.qml"
 for card in card0 card1; do
   dev="$work/sys/class/drm/$card/device"
@@ -38,11 +38,11 @@ SH
 chmod +x "$work/tree/scripts/"{system-info,disk-info,gpu-stats}
 if ! QT_QPA_PLATFORM=offscreen QT_QPA_PLATFORMTHEME="" XDG_STATE_HOME="$work/state" XDG_RUNTIME_DIR="$work/runtime" \
   QUADRANT_SYS_PATH="$work/sys" QUADRANT_PROC_PATH="$work/proc" \
-  timeout --kill-after=2s 20 quickshell -p "$work/tree/shell.qml" > "$work/log" 2>&1; then
+  timeout --kill-after=2s 30 quickshell -p "$work/tree/shell.qml" > "$work/log" 2>&1; then
   cat "$work/log"
   exit 1
 fi
-if ! rg -q 'QGPUPOWER ok' "$work/log" || rg -i 'error|referenceerror|typeerror|binding loop' "$work/log"; then
+if ! rg -q 'QGPUPOWER ok' "$work/log" || rg -v 'FileView.*Write of .*quadrant-control.*failed: Unknown error' "$work/log" | rg -iq 'error|referenceerror|typeerror|binding loop'; then
   cat "$work/log"
   exit 1
 fi

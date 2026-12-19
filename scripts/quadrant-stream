@@ -232,6 +232,8 @@ probe_gpu() {
 }
 declare -a GPU_ENG_PATHS=() GPU_ENG_KEYS=()
 gpu_probed_generation=-1
+gpu_bg_not_before_ms=0
+gpu_bg_last_attempt_ms=0
 
 # --- per-file readers --------------------------------------------------------
 
@@ -452,20 +454,43 @@ read_gpu_fields() {
   fi
 }
 
+# Lightweight AMD background history read: only busy and VRAM counters.
+# Never opens hwmon, clocks, mem_busy, or engine sysfs attributes.
+read_gpu_history_fields() {
+  local busy="" vru="" vrt=""
+  GPU_READING_OK=0
+  read_int_file "$gpu_busy_f" busy
+  read_int_file "$gpu_vram_used_f" vru
+  read_int_file "$gpu_vram_total_f" vrt
+  if [[ -n $busy ]]; then
+    GPU_READING_OK=1
+  elif [[ -n $vru && -n $vrt ]] && (( 10#$vrt > 0 )); then
+    GPU_READING_OK=1
+  fi
+  GPU_JSON="{\"busy\":${busy:-null},\"mb\":null,\"vrU\":${vru:-null},\"vrT\":${vrt:-null},\"t\":null,\"w\":null,\"mhz\":null,\"eng\":{},\"kind\":\"amd\"}"
+}
+
 # Runtime control is read every tick. Expired/malformed control fails closed.
 # A device or viewer change never exits this process.
 read_gpu() {
   local target="$gpu_path" vendor="$gpu_vendor" demand=1 generation=0 state=fresh pm=unknown
+  local bg_not_before=0 bg_last_attempt=0
   if [[ -n $gpu_control ]]; then
     if gpu_policy_control "$gpu_control"; then
       target=$GPU_POLICY_PATH vendor=$GPU_POLICY_VENDOR demand=$GPU_POLICY_DEMAND
       generation=$GPU_POLICY_GEN
+      bg_not_before=$GPU_POLICY_BG_NOT_BEFORE
+      bg_last_attempt=$GPU_POLICY_BG_LAST_ATTEMPT
       [[ $target == - ]] && target=""
       [[ $vendor == - ]] && vendor=""
     else
       GPU_JSON=null
       return
     fi
+  fi
+  if [[ $target != "$gpu_path" || $vendor != "$gpu_vendor" ]]; then
+    gpu_bg_not_before_ms=0
+    gpu_bg_last_attempt_ms=0
   fi
   if [[ $target != "$gpu_path" || $vendor != "$gpu_vendor" || $generation != "$gpu_probed_generation" ]]; then
     gpu_path=$target gpu_vendor=$vendor
@@ -475,21 +500,65 @@ read_gpu() {
   GPU_JSON=null
   [[ -n $gpu_vendor ]] || return 0
   gpu_policy_clock
-  if [[ $gpu_vendor == amd ]]; then
-    if [[ $demand != 1 ]]; then state=held
-    elif ! gpu_policy_pm "$gpu_path"; then state=$GPU_POLICY_STATE; pm=$GPU_POLICY_PM
-    else pm=$GPU_POLICY_PM
-    fi
-  fi
-  if [[ $gpu_vendor != amd || $state == fresh ]]; then
+  if [[ $gpu_vendor != amd ]]; then
     local acquired=$EPOCHREALTIME
     read_gpu_fields
-    if [[ $gpu_vendor == amd && $GPU_READING_OK == 0 ]]; then state=failed; fi
     printf -v GPU_JSON '%s,"state":"%s","pm":"%s","generation":%s,"at":%s,"monoMs":%s,"sequence":"%s","path":"%s"}' \
         "${GPU_JSON%\}}" "$state" "$pm" "$generation" "$acquired" "$GPU_POLICY_NOW" "$$:$ticks" "$gpu_path"
-  else
-    GPU_JSON='{ "kind":"amd","state":"'"$state"'","pm":"'"$pm"'","generation":'"$generation"',"path":"'"$gpu_path"'"}'
+    return 0
   fi
+  if (( GPU_POLICY_NOW <= 0 )); then
+    GPU_JSON=null
+    return 0
+  fi
+  if (( bg_last_attempt > gpu_bg_last_attempt_ms )); then gpu_bg_last_attempt_ms=$bg_last_attempt; fi
+  if (( bg_not_before > gpu_bg_not_before_ms )); then gpu_bg_not_before_ms=$bg_not_before; fi
+  if [[ $demand == 0 ]]; then
+    GPU_JSON='{"kind":"amd","state":"held","pm":"unknown","generation":'"$generation"',"path":"'"$gpu_path"'"}'
+    return 0
+  fi
+  if ! gpu_policy_pm "$gpu_path"; then
+    GPU_JSON='{"kind":"amd","state":"'"$GPU_POLICY_STATE"'","pm":"'"$GPU_POLICY_PM"'","generation":'"$generation"',"path":"'"$gpu_path"'"}'
+    return 0
+  fi
+  pm=$GPU_POLICY_PM
+  if (( GPU_POLICY_BG_ELIGIBLE == 1 && gpu_bg_last_attempt_ms > 0 )); then
+    if (( gpu_bg_last_attempt_ms + GPU_POLICY_BG_INTERVAL_MS > gpu_bg_not_before_ms )); then
+      gpu_bg_not_before_ms=$(( gpu_bg_last_attempt_ms + GPU_POLICY_BG_INTERVAL_MS ))
+    fi
+  fi
+  if [[ $demand == 1 ]]; then
+    local acquired=$EPOCHREALTIME bg_interval=10000
+    (( GPU_POLICY_BG_ELIGIBLE == 1 )) && bg_interval=$GPU_POLICY_BG_INTERVAL_MS
+    read_gpu_fields
+    gpu_bg_last_attempt_ms=$GPU_POLICY_NOW
+    if (( GPU_POLICY_NOW + bg_interval > gpu_bg_not_before_ms )); then
+      gpu_bg_not_before_ms=$(( GPU_POLICY_NOW + bg_interval ))
+    fi
+    if (( GPU_READING_OK == 0 )); then state=failed; fi
+    printf -v GPU_JSON '%s,"state":"%s","pm":"%s","generation":%s,"at":%s,"monoMs":%s,"nextBgMs":%s,"bgIntervalMs":%s,"bgEligible":%s,"sequence":"%s","path":"%s"}' \
+        "${GPU_JSON%\}}" "$state" "$pm" "$generation" "$acquired" "$GPU_POLICY_NOW" "$gpu_bg_not_before_ms" "$bg_interval" "$GPU_POLICY_BG_ELIGIBLE" "$$:$ticks" "$gpu_path"
+    return 0
+  fi
+  # demand == 2: PM-safe AMD background history.
+  if (( GPU_POLICY_BG_ELIGIBLE != 1 )); then
+    GPU_JSON='{"kind":"amd","state":"held","pm":"'"$pm"'","bgReason":"pm","bgEligible":0,"generation":'"$generation"',"path":"'"$gpu_path"'"}'
+    return 0
+  fi
+  if (( gpu_bg_not_before_ms > 0 && GPU_POLICY_NOW < gpu_bg_not_before_ms )); then
+    GPU_JSON='{"kind":"amd","state":"cooldown","pm":"'"$pm"'","bgEligible":1,"generation":'"$generation"',"intervalMs":'"$GPU_POLICY_BG_INTERVAL_MS"',"nextBgMs":'"$gpu_bg_not_before_ms"',"path":"'"$gpu_path"'"}'
+    return 0
+  fi
+  local acquired=$EPOCHREALTIME
+  read_gpu_history_fields
+  gpu_bg_last_attempt_ms=$GPU_POLICY_NOW
+  if (( GPU_POLICY_NOW + GPU_POLICY_BG_INTERVAL_MS > gpu_bg_not_before_ms )); then
+    gpu_bg_not_before_ms=$(( GPU_POLICY_NOW + GPU_POLICY_BG_INTERVAL_MS ))
+  fi
+  state=background
+  if (( GPU_READING_OK == 0 )); then state=failed; fi
+  printf -v GPU_JSON '%s,"state":"%s","pm":"%s","generation":%s,"at":%s,"monoMs":%s,"intervalMs":%s,"nextBgMs":%s,"bgEligible":1,"sequence":"%s","path":"%s"}' \
+      "${GPU_JSON%\}}" "$state" "$pm" "$generation" "$acquired" "$GPU_POLICY_NOW" "$GPU_POLICY_BG_INTERVAL_MS" "$gpu_bg_not_before_ms" "$$:$ticks" "$gpu_path"
 }
 
 # --- main loop ----------------------------------------------------------------
@@ -544,7 +613,7 @@ emit() {
 
   local l1=0 l5=0 l15=0 up=0 _rest
   read -r l1 l5 l15 _rest < /proc/loadavg || true
-  read -r up _rest < /proc/uptime || true
+  read -r up _rest < "${QUADRANT_UPTIME_PATH:-/proc/uptime}" || true
   [[ $l1 =~ ^[0-9.]+$ ]] || l1=0
   [[ $l5 =~ ^[0-9.]+$ ]] || l5=0
   [[ $l15 =~ ^[0-9.]+$ ]] || l15=0

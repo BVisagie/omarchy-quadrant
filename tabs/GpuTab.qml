@@ -23,6 +23,17 @@ Item {
   readonly property var details: model && model.gpuDetailLive !== undefined ? model.gpuDetailLive : live
   readonly property string detailAge: model ? String(model.gpuDetailAge || "") : ""
   readonly property bool held: vendor === "amd" && model && model.amdCollectionState !== undefined && model.amdCollectionState !== "fresh"
+  readonly property string historyStatusNote: {
+    var barVisible = !!(model && Number(model.gpuSegmentViewers || 0) > 0)
+    if (barVisible) return ""
+    if (vendor === "nvidia")
+      return "History records only while a GPU view or Hardware power opt-in is visible"
+    if (vendor === "amd" && model && model.cfg && model.cfg.amdBackgroundHistory === false)
+      return "Background AMD history is off · records only while a GPU view or Hardware power opt-in is visible"
+    if (vendor === "amd" && model && model.amdBgSuppressed === true)
+      return "Background AMD history paused · active runtime PM state or delay window unconfirmed"
+    return ""
+  }
   readonly property var display: model ? model.gpuDisplay : null
   readonly property var gpuInfo: gpu
   readonly property var pal: Model.seriesPalette(String(Commons.Color.accent), String(Commons.Color.urgent), String(Commons.Color.foreground), String(Commons.Color.background))
@@ -156,6 +167,7 @@ Item {
             objectName: "gpuHistory"
             width: parent.width
             title: "HISTORY"
+            statusNote: root.historyStatusNote
             finePoints: root.model ? root.model.gpuHistory : []
             longPoints: root.model ? root.model.gpuLong : []
             longWindow: root.longWindow

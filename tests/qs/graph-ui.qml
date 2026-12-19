@@ -375,6 +375,48 @@ ShellRoot {
       compare(settingsStore.cfg.networkGraphLayout, "overlay")
       compare(settingsStore.cfg.diskGraphLayout, "overlay")
     }
+    function test_gpu_history_status_note_and_background_cadence_continuity() {
+      // Plain-object fixture without segmentEnabled() must render cleanly.
+      var base = {
+        gpu: { card: "card1", vendor: "amd" }, gpuLive: { busy: 20, vramUsed: 200, vramTotal: 1000 },
+        gpuDisplay: { pct: 20, estimated: false }, gpuRows: [], discreteGpus: [],
+        barIntervalMs: 1000, gpuSegmentViewers: 0, amdBgSuppressed: false,
+        cfg: { gpuGraphLayout: "overlay", amdBackgroundHistory: true },
+        gpuHistory: [
+          { t: 100, b: 10, v: 20, _cadenceS: 10 },
+          { t: 110, b: 20, v: 20, _cadenceS: 10 },
+          { t: 111, b: 25, v: 20 },
+          { t: 112, b: 30, v: 20 }
+        ],
+        gpuLong: []
+      }
+      var view = createTemporaryObject(gpuComponent, win.contentItem, { width: 408 })
+      verify(view)
+      view.model = base
+      wait(20)
+      var history = findChild(view, "gpuHistory")
+      var statusNote = findChild(history, "graphStatusNote")
+      verify(statusNote)
+      verify(!statusNote.visible)
+      // Background points connect seamlessly into live points in 1-min graph.
+      compare(Model.graphRuns(history.points, ["b"], 8).length, 1)
+
+      // AMD background off with bar hidden shows explicit note.
+      view.model = Object.assign({}, base, { cfg: { gpuGraphLayout: "overlay", amdBackgroundHistory: false } })
+      verify(statusNote.visible && statusNote.text.indexOf("Background AMD history is off") === 0)
+
+      // AMD PM-suppressed persists while tab is visible when bar is hidden.
+      view.model = Object.assign({}, base, { amdBgSuppressed: true })
+      verify(statusNote.visible && statusNote.text.indexOf("Background AMD history paused") === 0)
+
+      // Enabling bar visibility hides the note.
+      view.model = Object.assign({}, base, { amdBgSuppressed: true, gpuSegmentViewers: 1 })
+      verify(!statusNote.visible)
+
+      // NVIDIA shows visibility-gated notice regardless of amdBackgroundHistory.
+      view.model = Object.assign({}, base, { gpu: { card: "card1", vendor: "nvidia" }, gpuSegmentViewers: 0 })
+      verify(statusNote.visible && statusNote.text.indexOf("History records only while a GPU view") === 0)
+    }
   }
  }
 }

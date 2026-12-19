@@ -75,6 +75,47 @@ test("hover follows connected time, snaps to isolated points and leaves long gap
   assert.equal(Model.graphHoverIndex(points, null, 3, 0.5), -1);
 });
 
+test("explicit breaks, gap timestamps, per-edge _cadenceS, and temperature isolation", () => {
+  // Exact gap timestamp and interior break intervals must never snap to nearby endpoints.
+  const broken = [
+    { t: 100, b: 10, ba: 1 },
+    { t: 110, n: 0, gap: 1 },
+    { t: 120, b: 20, bb: 1 },
+    { t: 130, b: 30 }
+  ];
+  assert.deepEqual(Model.graphRuns(broken, ["b"], 45), [{ start: 0, end: 0 }, { start: 2, end: 3 }]);
+  assert.equal(Model.graphHoverIndex(broken, 100, 45, 22.5), 0);
+  assert.equal(Model.graphHoverIndex(broken, 105, 45, 22.5), -1);
+  assert.equal(Model.graphHoverIndex(broken, 110, 45, 22.5), -1);
+  assert.equal(Model.graphHoverIndex(broken, 115, 45, 22.5), -1);
+  assert.equal(Model.graphHoverIndex(broken, 120, 45, 22.5), 2);
+  assert.equal(Model.graphHoverIndex(broken, 125, 45, 22.5), 2);
+
+  // Adjacent ba:1 -> bb:1 without an intermediate gap bucket also rejects interior hover.
+  const adj = [{ t: 100, b: 10, ba: 1 }, { t: 110, b: 20, bb: 1 }];
+  assert.equal(Model.graphHoverIndex(adj, 100, 45, 22.5), 0);
+  assert.equal(Model.graphHoverIndex(adj, 105, 45, 22.5), -1);
+  assert.equal(Model.graphHoverIndex(adj, 110, 45, 22.5), 1);
+
+  // Per-edge _cadenceS connects background->live without widening unrelated live-to-live gaps.
+  const mixed = [
+    { t: 100, b: 10, _cadenceS: 10 },
+    { t: 110, b: 20, _cadenceS: 10 },
+    { t: 111, b: 25 },
+    { t: 112, b: 30 },
+    { t: 125, b: 40 } // 13 s live-to-live stall must break at gapSeconds=8!
+  ];
+  assert.deepEqual(Model.graphRuns(mixed, ["b"], 8), [{ start: 0, end: 3 }, { start: 4, end: 4 }]);
+
+  // barTrendPoints propagates _cadenceS only for gpu, never interpreting temp.c as cadence.
+  const gpuTrend = Model.barTrendPoints([{ t: 100, b: 10, _cadenceS: 10 }, { t: 110, b: 20, _cadenceS: 10 }], "gpu");
+  assert.equal(gpuTrend[0]._cadenceS, 10);
+  assert.deepEqual(Model.graphRuns(gpuTrend, ["v"], 8), [{ start: 0, end: 1 }]);
+  const tempTrend = Model.barTrendPoints([{ t: 100, c: 60 }, { t: 120, c: 61 }], "temp");
+  assert.equal(tempTrend[0]._cadenceS, undefined);
+  assert.deepEqual(Model.graphRuns(tempTrend, ["v"], 8), [{ start: 0, end: 0 }, { start: 1, end: 1 }]);
+});
+
 test("hour summaries report the peak of 10 s means, independent of layout", () => {
   let buckets = [];
   for (const [t, a, b] of [[100, 0, 100], [101, 100, 0], [110, 10, 20]])

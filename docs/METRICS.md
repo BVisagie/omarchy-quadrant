@@ -272,21 +272,35 @@ Graphs leave breaks between samples beyond a cadence-dependent gap
 threshold; shorter interruptions may still be joined. The hour view's
 bucket averages cannot preserve every brief spike's size or exact timing.
 
-AMD GPU telemetry stops when its relevant views are hidden, or runtime PM
-reports sleep/a transition. Native busy feeds history from actual stream
-acquisitions; the DRM helper supplies genuinely acquired points when native
-busy is unavailable. Cached readings are not reinserted on CPU ticks. Held
-values retain acquisition age, while zero-count gap markers advance the
-plot clock and break even short suppression intervals without entering means.
-See the [AMD collection policy and hardware limits](AMD_RUNTIME_POWER.md).
-NVIDIA history likewise records each accepted acquisition once at its
-acquisition time (never replayed on stream ticks), feeding effective interval
-`E = P + Q` into graph and bar-trend gap thresholds. Normal quiet periods emit
-neither synthetic samples nor gaps (long quiet intervals may leave empty 10 s
-buckets); actual demand loss, sleep, transition, peer blocking, invalid
-targets, failures, or expiry insert explicit gap markers. Intel GPU history
-that relies on on-demand polling stops collecting once its last poll becomes
-stale.
+AMD GPU telemetry skips collection whenever runtime PM reports sleep or a
+transition, and stops completely while hidden if `amdBackgroundHistory` is
+disabled or the session is locked. By default (`amdBackgroundHistory: true`),
+an unlocked session with hidden AMD views collects lightweight busy and VRAM
+history at a PM-safe target cadence of `max(10 s, autosuspend_delay_ms + 2 s)`
+(subject to the effective stream interval, including 5 s idle ticks) whenever
+runtime PM positively confirms `active` status and a valid bounded delay
+(`≤ 58 s`), never launching `gpu-stats`/`gpu-drm` or leaking background reads
+into live displays or Hardware watts. Partial background readings (VRAM-only or
+busy-only) are recorded with missing fields kept null and measured zero kept
+zero; all-unreadable attempts emit a failure and gap. Native busy feeds history
+from actual stream acquisitions; the DRM helper supplies genuinely acquired
+points when native busy is unavailable. Cached readings are not reinserted on
+CPU ticks. Held values retain acquisition age, while explicit gap markers and
+additive v2 bucket-boundary flags (`bb`/`ba`) break plots and hover across
+suppression without erasing real opening/closing bucket measurements; suppression
+between two measurements in the same 10 s bucket permanently omits that bucket
+(`gap: 1`). Older v2 readers ignore `bb`/`ba` and may connect across them.
+Transient per-edge cadence metadata connects background-to-live transitions in
+memory without widening live-to-live gap thresholds or persisting to
+`history.json`. See the [AMD collection policy and hardware limits](AMD_RUNTIME_POWER.md).
+NVIDIA stays strictly visibility-gated (even when `amdBackgroundHistory` is
+enabled) and records each accepted acquisition once at its acquisition time
+(never replayed on stream ticks), feeding effective interval `E = P + Q` into
+graph and bar-trend gap thresholds. Normal quiet periods emit neither synthetic
+samples nor gaps (long quiet intervals may leave empty 10 s buckets); actual
+demand loss, sleep, transition, peer blocking, invalid targets, failures, or
+expiry insert explicit gap markers. Intel GPU history that relies on on-demand
+polling stops collecting once its last poll becomes stale.
 
 ## Temperature and missing values
 

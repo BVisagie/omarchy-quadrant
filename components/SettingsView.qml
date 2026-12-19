@@ -411,6 +411,19 @@ Column {
         onChanged: function (v) { root.set("panelIntervalMs", Number(v)) }
       }
     }
+    FormRow {
+      label: "Background AMD GPU history"
+      hint: "Record AMD GPU busy and VRAM history while hidden when runtime PM reports active. Skips collection when runtime PM reports sleep or transition."
+      ToggleSwitch {
+        objectName: "amdBackgroundHistorySwitch"
+        checked: root.cfg.amdBackgroundHistory
+        cursorRing: false
+        trackHeight: root.switchHeight
+        anchors.right: parent.right
+        Accessible.name: "Background AMD GPU history"
+        onToggled: root.set("amdBackgroundHistory", !root.cfg.amdBackgroundHistory)
+      }
+    }
   }
 
   // ---- devices -----------------------------------------------------------

@@ -8,4 +8,7 @@ import "components" as Components
 Components.Store {
   id: service
   property var manifest: null
+  // Wait for the bar widget to deliver saved settings before background AMD
+  // history can start, so an explicit opt-out is never violated at startup.
+  settingsReady: false
 }

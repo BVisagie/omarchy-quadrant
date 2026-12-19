@@ -67,15 +67,19 @@ test("missing GPU identity cannot be inferred from a cached card name", () => {
     { gpusByCard: { card1: { slot: "0000:03:00.0", name: "Old card" } } }, "auto");
   assert.equal(topo.gpus[0].deviceId, "");
   assert.equal(topo.gpus[0].revision, "");
-  assert.equal(Model.gpuHistoryTag(topo.gpus[0]), "name:card1");
+  assert.equal(Model.gpuHistoryTag(topo.gpus[0]), "name:amd:card1");
   const withoutFingerprint = inventory([gpu("card0", "0000:03:00.0", { pciId: "" })]).gpus[0];
   const moved = inventory([gpu("card0", "0000:08:00.0", { pciId: "" })]).gpus[0];
+  const otherVendor = inventory([gpu("card0", "0000:03:00.0", { vendor: "intel", pciId: "" })]).gpus[0];
   assert.notEqual(Model.gpuHistoryTag(withoutFingerprint), Model.gpuHistoryTag(moved));
+  assert.notEqual(Model.gpuHistoryTag(withoutFingerprint), Model.gpuHistoryTag(otherVendor));
   assert.equal(Model.gpuIdentityEqual(withoutFingerprint, moved), false);
   const tag = Model.gpuHistoryTag(withoutFingerprint);
   const loaded = Model.loadHistoryFile({ v: 2, saved: 990, tags: { gpu: tag } }, 1000, 3600, 10);
   assert.equal(Model.historySeriesMatches(loaded, "gpu", tag, "card0", 950), true);
   assert.equal(Model.historySeriesMatches(loaded, "gpu", tag, "card0", 995), false);
+  const legacyLoaded = Model.loadHistoryFile({ v: 2, saved: 990, tags: { gpu: "name:card0" } }, 1000, 3600, 10);
+  assert.equal(Model.historySeriesMatches(legacyLoaded, "gpu", tag, "card0", 950), true);
 });
 
 test("replacement in the same PCI slot changes the GPU fingerprint and live identity", () => {

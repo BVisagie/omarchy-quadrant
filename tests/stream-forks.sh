@@ -39,17 +39,20 @@ printf 'active\n' > "$gpu/power/runtime_status"
 printf 'auto\n' > "$gpu/power/control"
 printf '5000\n' > "$gpu/power/autosuspend_delay_ms"
 printf '12\n' > "$gpu/gpu_busy_percent"
+printf '200\n' > "$gpu/mem_info_vram_used"
+printf '1000\n' > "$gpu/mem_info_vram_total"
 printf '30\n' > "$gpu/engine/gfx/busy_percent"
 printf '45000\n' > "$gpu/hwmon/hwmon0/temp1_input"
 printf '0: 1200Mhz *\n' > "$gpu/pp_dpm_sclk"
 read -r up _ < /proc/uptime
 expires=$(( ${up%.*} * 1000 + 9000 ))
 write_control() {
-  printf '1\t2\t%s\t%s\t%s\tamd\t0\t-\t-\n' "$expires" "$1" "$gpu" > "$XDG_RUNTIME_DIR/control.new"
+  printf '1\t2\t%s\t%s\t%s\tamd\t0\t-\t-\t0\t0\n' "$expires" "$1" "$gpu" > "$XDG_RUNTIME_DIR/control.new"
   mv "$XDG_RUNTIME_DIR/control.new" "$XDG_RUNTIME_DIR/control"
 }
-write_control 1
-QUADRANT_STREAM_TICKS=12 ./scripts/quadrant-stream 250 --control "$XDG_RUNTIME_DIR/control" > "$XDG_RUNTIME_DIR/out.jsonl" &
+# Start with demand=0 so baseline counters are captured before background acquisition.
+write_control 0
+QUADRANT_STREAM_TICKS=14 ./scripts/quadrant-stream 250 --control "$XDG_RUNTIME_DIR/control" > "$XDG_RUNTIME_DIR/out.jsonl" &
 pid=$!
 
 lines=0
@@ -60,16 +63,19 @@ for _ in $(seq 1 80); do
 done
 (( lines >= 3 )) || { echo "stream produced no output"; kill "$pid" 2>/dev/null; exit 1; }
 before=$(child_counters "$pid")
-write_control 0
-sleep 0.6
+# Exercise real demand=2 background acquisition + cooldown, then demand=1 and demand=0.
+write_control 2
+sleep 0.7
 write_control 1
+sleep 0.6
+write_control 0
 
 for _ in $(seq 1 80); do
   lines=$(wc -l < "$XDG_RUNTIME_DIR/out.jsonl")
-  (( lines >= 11 )) && break
+  (( lines >= 13 )) && break
   sleep 0.1
 done
-(( lines >= 11 )) || { echo "stream stalled at $lines lines"; kill "$pid" 2>/dev/null; exit 1; }
+(( lines >= 13 )) || { echo "stream stalled at $lines lines"; kill "$pid" 2>/dev/null; exit 1; }
 after=$(child_counters "$pid")
 wait "$pid" || true
 
@@ -77,8 +83,8 @@ if [[ $before != "$after" ]]; then
   echo "quadrant-stream forked on the tick path: child counters moved $before -> $after"
   exit 1
 fi
-echo "stream-forks: AMD enabled/disabled/toggled without tick forks (counters $after)"
-jq -s -e 'any(.[]; .gpu.state == "held") and any(.[]; .gpu.state == "fresh" and .gpu.busy == 12)' "$XDG_RUNTIME_DIR/out.jsonl" >/dev/null
+echo "stream-forks: AMD background/cooldown/enabled/disabled without tick forks (counters $after)"
+jq -s -e 'any(.[]; .gpu.state == "held") and any(.[]; .gpu.state == "background" and .gpu.busy == 12) and any(.[]; .gpu.state == "cooldown") and any(.[]; .gpu.state == "fresh" and .gpu.busy == 12)' "$XDG_RUNTIME_DIR/out.jsonl" >/dev/null
 
 # Every line must be a complete JSON object.
 while IFS= read -r line; do
