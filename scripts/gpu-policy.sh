@@ -7,7 +7,7 @@
 gpu_policy_clock() {
   local uptime rest path=${QUADRANT_UPTIME_PATH:-/proc/uptime}
   GPU_POLICY_NOW=0
-  if [[ -r $path ]] && read -r uptime rest < "$path" && [[ $uptime =~ ^([0-9]+)\.([0-9]{2})$ ]]; then
+  if [[ -r $path ]] && read -r uptime rest < "$path" && [[ $uptime =~ ^(0|[1-9][0-9]*)\.([0-9]{2})$ ]]; then
     GPU_POLICY_NOW=$(( 10#${BASH_REMATCH[1]} * 1000 + 10#${BASH_REMATCH[2]} * 10 ))
   fi
 }

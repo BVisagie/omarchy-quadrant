@@ -25,6 +25,8 @@ test("freshness uses acquisition age, keeps zero age, and describes PM fallback"
   assert.equal(gpuReadingLabel("sleeping", "suspended", 1000, 6500, 6000), "Sleeping · last read 5s ago")
   assert.equal(gpuReadingLabel("fresh", "disabled", 1000, 1000, 6000), "Live · runtime PM disabled · last read 0s ago")
   assert.equal(gpuReadingLabel("fresh", "active", 1000, 9000, 6000), "Stale · last read 8s ago")
+  assert.equal(gpuReadingLabel("fresh", "active", 1000, 0, 6000), "Stale")
+  assert.equal(gpuReadingLabel("failed", "active", 1000, 0, 6000), "Collection failed")
   assert.equal(gpuReadingLabel("failed", "unreadable", 0, 9000, 6000), "Collection failed")
 })
 

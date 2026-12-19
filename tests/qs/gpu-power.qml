@@ -404,14 +404,24 @@ ShellRoot {
         harness.waitUntil = harness.ticks + 8
         harness.phase = 18
       } else if (harness.phase === 18 && harness.ticks >= harness.waitUntil && store.amdCollectionState === "fresh") {
-        // First verify an in-flight helper blocks demand=2 publication until it settles and commits cooldown.
+        // First verify an in-flight helper (even one ignoring SIGTERM until SIGKILL) blocks demand=2
+        // without marking a false gap or poisoning the open histogram bucket when held ticks arrive.
+        var lastBeforeHold = store.gpuLong.length ? store.gpuLong[store.gpuLong.length - 1] : null
+        harness.check(lastBeforeHold && !lastBeforeHold.gap && !lastBeforeHold.ba,
+          "expected clean open measured bucket before helper hold")
         harness.beforeWatchdogNotBefore = store.amdBgNotBeforeMs
-        sleepHelper.setText("1\n")
+        sleepHelper.setText("ignore-term\n")
         store.pollDiscreteGpu()
         store.setViewer("bg", { idle: false, locked: false }) // 1 -> 2 while helper is still collecting
         controlSnap.reload(); controlSnap.waitForJob()
         harness.check(store.amdControlDemand === 2 && controlSnap.text().trim().split("\t")[3] === "0",
           "background demand=2 published while helper was still in flight: " + controlSnap.text())
+        harness.waitUntil = harness.ticks + 6 // let >=2 250ms stream ticks emit state="held" during settlement
+        harness.phase = 180
+      } else if (harness.phase === 180 && harness.ticks >= harness.waitUntil) {
+        var duringHold = store.gpuLong.length ? store.gpuLong[store.gpuLong.length - 1] : null
+        harness.check(duringHold && !duringHold.gap && !duringHold.ba,
+          "helper-settlement hold marked a false gap on measured bucket: " + JSON.stringify(duringHold))
         harness.waitUntil = harness.ticks + 15
         harness.phase = 181
       } else if (harness.phase === 181 && ((controlSnap.reload(), controlSnap.waitForJob(), controlSnap.text().trim().split("\t")[3] === "2") || harness.ticks >= harness.waitUntil)) {
@@ -419,11 +429,18 @@ ShellRoot {
         var settledCols = controlSnap.text().trim().split("\t")
         harness.check(settledCols[3] === "2" && Number(settledCols[9]) > harness.beforeWatchdogNotBefore,
           "settled cancelled helper did not commit cooldown before restoring demand=2: " + controlSnap.text())
+        var afterHold = store.gpuLong.length ? store.gpuLong[store.gpuLong.length - 1] : null
+        harness.check(afterHold && !afterHold.gap && !afterHold.ba,
+          "settled helper hold poisoned measured bucket: " + JSON.stringify(afterHold))
         // Now reopen GPU tab and test real 6-second helper watchdog timeout on a sleeping helper.
+        sleepHelper.setText("1\n")
         store.setViewer("bg", { open: true, gpuTab: true })
         harness.waitUntil = harness.ticks + 8
         harness.phase = 182
       } else if (harness.phase === 182 && harness.ticks >= harness.waitUntil && store.amdCollectionState === "fresh") {
+        var reopenedBucket = store.gpuLong.length ? store.gpuLong[store.gpuLong.length - 1] : null
+        harness.check(reopenedBucket && !reopenedBucket.gap,
+          "reopening after helper-settlement hold poisoned bucket: " + JSON.stringify(reopenedBucket))
         store.gpuProcessRows = [{ pid: 99, comm: "stale-timeout", busy: 12, dedicated: 100, shared: 0 }]
         store.discreteDrmPrev = { sentinel: 99 }
         harness.beforeWatchdogNotBefore = store.amdBgNotBeforeMs

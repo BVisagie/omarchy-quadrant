@@ -281,9 +281,13 @@ class GpuPower(unittest.TestCase):
         (self.dev / "power/runtime_status").write_text("active\n")
         (self.dev / "power/control").write_text("auto\n")
         (self.dev / "power/autosuspend_delay_ms").write_text("5000\n")
-        for bad_clock in ("0.00 0.00\n", "bad\n"):
-            uptime.write_text(bad_clock)
-            self.assertIsNone(json.loads(self.stream("--control", str(self.control), env=env).stdout)["gpu"])
+        for bad_clock in ("0.00 0.00\n", "bad\n", "100.0 0.00\n", "100..00 0.00\n", "00.50 0.00\n"):
+            with self.subTest(bad_clock=bad_clock):
+                uptime.write_text(bad_clock)
+                parsed = json.loads(self.stream("--control", str(self.control), env=env).stdout)
+                self.assertIsNone(parsed["gpu"])
+                self.assertEqual(parsed["up"], 0)
+                self.assertTrue(parsed["cpu"])
 
         # Missing power/control must not parse autosuspend_delay_ms (stays unavailable / held for demand=2).
         uptime.write_text("100.00 0.00\n")

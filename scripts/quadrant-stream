@@ -614,10 +614,10 @@ emit() {
   local l1=0 l5=0 l15=0 up=0 _rest
   read -r l1 l5 l15 _rest < /proc/loadavg || true
   read -r up _rest < "${QUADRANT_UPTIME_PATH:-/proc/uptime}" || true
-  [[ $l1 =~ ^[0-9.]+$ ]] || l1=0
-  [[ $l5 =~ ^[0-9.]+$ ]] || l5=0
-  [[ $l15 =~ ^[0-9.]+$ ]] || l15=0
-  [[ $up =~ ^[0-9.]+$ ]] || up=0
+  [[ $l1 =~ ^(0|[1-9][0-9]*)(\.[0-9]+)?$ ]] || l1=0
+  [[ $l5 =~ ^(0|[1-9][0-9]*)(\.[0-9]+)?$ ]] || l5=0
+  [[ $l15 =~ ^(0|[1-9][0-9]*)(\.[0-9]+)?$ ]] || l15=0
+  [[ $up =~ ^(0|[1-9][0-9]*)\.[0-9]{2}$ ]] || up=0
 
   printf '{"v":1,"ts":%s,"cpu":[%s,%s,%s,%s,%s,%s,%s,%s],"mem":{"tot":%s,"fre":%s,"avl":%s,"buf":%s,"cac":%s,"srec":%s,"slab":%s,"swtot":%s,"swfre":%s},"psi":%s,"vm":{"swpin":%s,"swpout":%s},"net":[%s],"disk":[%s],"r4":[%s],"r6":[%s],"gpu":%s,"t":%s,"load":[%s,%s,%s],"up":%s,"cores":%s,"cf":%s,"cc":[%s],"ci":[%s]}\n' \
     "$EPOCHREALTIME" \

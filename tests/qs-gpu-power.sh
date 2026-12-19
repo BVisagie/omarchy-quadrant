@@ -33,6 +33,9 @@ else
     printf '%s\n' "$*" >> "$QUADRANT_SYS_PATH/vendor-requests"
   fi
   if [[ -s $QUADRANT_SYS_PATH/sleep-helper ]]; then
+    if [[ $(< "$QUADRANT_SYS_PATH/sleep-helper") == ignore-term ]]; then
+      trap '' TERM
+    fi
     sleep 30
   fi
   exec "${BASH_SOURCE[0]%/*}/gpu-stats.real" "$@"
@@ -99,13 +102,27 @@ ShellRoot {
       } else if (root.phase === 1 && root.ticks >= root.waitUntil && store.gpuControlLastLeaseExpiryMs > 0) {
         controlSnap.reload(); controlSnap.waitForJob()
         root.check(controlSnap.text().trim().split("\t")[3] === "2", "initial demand=2 lease missing")
-        uptimeFile.setText("bad\n")
+        // Also seed a fresh native stream reading so we can verify clock invalidation rejects freshness on helper failure.
+        store.setViewer("v", { open: true, gpuTab: true })
+        store.acceptAmdStream({ kind: "amd", state: "fresh", pm: "active", generation: store.gpuControlGeneration,
+          path: store.gpu.path, busy: 22, acquiredAt: Date.now() / 1000, acquiredMs: store.currentGpuTimeMs(),
+          bgEligible: true, nextBgMs: store.currentGpuTimeMs() + 10000, bgIntervalMs: 10000, sequence: "clk:1" },
+          Date.now() / 1000, store.currentGpuTimeMs())
+        root.check(store.amdCollectionState === "fresh" && store.gpuCollectionText.indexOf("Live") === 0, "expected Live before clock failure")
+        store.clearViewer("v")
+        // Single-decimal uptime (100.0) must be rejected consistently with gpu-policy.sh!
+        uptimeFile.setText("100.0 0.00\n")
         root.waitUntil = root.ticks + 14
         root.phase = 2
       } else if (root.phase === 2 && root.ticks >= root.waitUntil) {
         controlSnap.reload(); controlSnap.waitForJob()
         root.check(store.gpuPolicyNowMs === 0 && store.amdBgGuardPending === true && controlSnap.text() === "",
-          "invalid uptime did not invalidate clock and revoke control: " + controlSnap.text())
+          "invalid single-decimal uptime did not invalidate clock and revoke control: " + controlSnap.text())
+        // Re-seed fresh stream state with unavailable clock, then fail helper: must NOT stay Live!
+        store.amdCollectionState = "fresh"
+        store.applyDiscreteGpu("not-json")
+        root.check(store.amdCollectionState === "failed" && store.gpuCollectionText.indexOf("Live") < 0,
+          "helper failure with unavailable clock kept fresh/Live state: " + store.amdCollectionState + " / " + store.gpuCollectionText)
         store.restartStream()
         controlSnap.reload(); controlSnap.waitForJob()
         root.check(controlSnap.text() === "" && store.gpuControlLastLeaseExpiryMs === 0,

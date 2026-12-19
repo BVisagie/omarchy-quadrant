@@ -283,6 +283,7 @@ Item {
   property int amdLastBgIntervalMs: 10000
   property bool amdBgGuardPending: false
   property bool amdBgSuppressed: false
+  property int amdHelperHoldGeneration: 0
   // Hardware needs stream watts only. Keep DRM process sampling separate.
   readonly property bool amdDemand: gpuSegmentViewers > 0 || gpuTabViewers > 0 || gpuPowerViewers > 0
   readonly property bool sameAmdDevice: !!(gpu && integratedGpu && gpu.vendor === "amd"
@@ -382,9 +383,10 @@ Item {
       return false
     }
     var expires = Math.floor(nowMs) + 6000
-    var effectiveDemand = amdBgGuardPending ? 0
-      : (amdControlDemand === 2 && hasOutstandingAmdHelper()) ? 0
-      : amdControlDemand
+    var helperHold = !amdBgGuardPending && amdControlDemand === 2 && hasOutstandingAmdHelper()
+    var effectiveDemand = amdBgGuardPending || helperHold ? 0 : amdControlDemand
+    if (helperHold) amdHelperHoldGeneration = gpuControlGeneration
+    else if (amdBgGuardPending || amdControlDemand !== 2) amdHelperHoldGeneration = 0
     gpuControlPendingExpiryMs = expires
     gpuControlPendingDemand = effectiveDemand
     gpuControlPendingIntegrated = integratedControlWanted
@@ -497,7 +499,7 @@ Item {
     printErrors: false
     onLoaded: {
       var raw = text().trim().split(/\s+/)[0] || ""
-      var valid = /^[0-9]+(?:\.[0-9]{1,2})?$/.test(raw)
+      var valid = /^(?:0|[1-9][0-9]*)\.[0-9]{2}$/.test(raw)
       var value = valid ? Math.round(Number(raw) * 1000) : 0
       if (isFinite(value) && value > 0) {
         gpuPolicyElapsed.restartMs()
@@ -641,12 +643,14 @@ Item {
       recordAmdAttempt(reading.acquiredMs > 0 ? reading.acquiredMs : 0, reading.nextBgMs > 0 ? reading.nextBgMs : 0)
 
     if (reading.state === "cooldown") {
+      amdHelperHoldGeneration = 0
       amdPowerState = reading.pm
       amdBgSuppressed = false
       if (!amdDemand) amdCollectionState = "held"
       return
     }
     if (reading.state === "background") {
+      amdHelperHoldGeneration = 0
       if (!Model.gpuReadingAfterGap(reading, gpuGapMs, gpuGapAt)) return
       amdPowerState = reading.pm
       amdBgSuppressed = false
@@ -693,6 +697,11 @@ Item {
       discreteDrmPrev = null
       discreteDrmSnap = null
       gpuProcessRows = []
+      // Temporary demand=0 published while an in-flight helper settles is a
+      // cooldown hold, not suppression; preserve the current histogram bucket.
+      if (reading.bgReason !== "pm" && amdControlDemand === 2 && !amdBgGuardPending
+          && amdHelperHoldGeneration === reading.generation)
+        return
       markGpuGap(observedAt || Date.now() / 1000, observedMs)
       return
     }
@@ -1254,6 +1263,7 @@ Item {
     amdLastBgIntervalMs = 10000
     amdBgGuardPending = false
     amdBgSuppressed = false
+    amdHelperHoldGeneration = 0
     amdCollectionState = "waiting"
     amdPowerState = "unknown"
     amdHelperError = ""
@@ -1877,10 +1887,9 @@ Item {
     if (amdStreamReading.busy === null || amdStreamReading.busy === undefined) return false
     if (!(amdStreamReading.acquiredMs > 0)) return false
     var nowMs = currentGpuTimeMs()
-    if (nowMs > 0) {
-      var age = nowMs - amdStreamReading.acquiredMs
-      if (age < 0 || age > Math.max(6000, barIntervalMs * 3)) return false
-    }
+    if (!(nowMs > 0)) return false
+    var age = nowMs - amdStreamReading.acquiredMs
+    if (age < 0 || age > Math.max(6000, barIntervalMs * 3)) return false
     return true
   }
 
