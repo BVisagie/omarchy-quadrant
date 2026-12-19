@@ -121,6 +121,8 @@ ShellRoot {
         controlSnap.reload(); controlSnap.waitForJob()
         root.check(store.gpuPolicyNowMs === 0 && store.amdBgGuardPending === true && controlSnap.text() === "",
           "invalid single-decimal uptime did not invalidate clock and revoke control: " + controlSnap.text())
+        // Re-seed a retained detail reading while clock is unavailable to genuinely exercise gpuDetailAge's clock guard.
+        store.discreteGpuLive = { kind: "amd", path: store.gpu.path, tempJunctionC: 60, acquiredMs: 100000 }
         root.check(store.gpuDetailAge === "",
           "gpuDetailAge reported misleading age while clock unavailable: " + store.gpuDetailAge)
         // Verify generation STILL matches amdStreamReading so hasFreshNativeAmdStream() reaches the clock guard!

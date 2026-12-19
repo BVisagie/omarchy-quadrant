@@ -412,13 +412,15 @@ ShellRoot {
         harness.waitUntil = harness.ticks + 8
         harness.phase = 18
       } else if (harness.phase === 18 && harness.ticks >= harness.waitUntil && store.amdCollectionState === "fresh") {
-        // Wait for the first 6s of a 10s bucket so trap-ready + held tick + 1s SIGKILL + reopen
+        // Wait for the first 5s of a 10s bucket AND a reading already landed in
+        // that current bucket so trap-ready + held tick + 1s SIGKILL + reopen
         // deterministically complete inside the SAME 10-second bucket!
-        if ((Date.now() / 1000) % 10 >= 6) return
+        var curBucket = Math.floor(Date.now() / 10000) * 10
+        var lastBeforeHold = store.gpuLong.length ? store.gpuLong[store.gpuLong.length - 1] : null
+        if ((Date.now() / 1000) % 10 >= 5 || !lastBeforeHold || lastBeforeHold.t !== curBucket) return
         // First verify an in-flight helper (ignoring SIGTERM until SIGKILL) blocks demand=2
         // without marking a false gap or poisoning the open histogram bucket when held ticks arrive.
-        var lastBeforeHold = store.gpuLong.length ? store.gpuLong[store.gpuLong.length - 1] : null
-        harness.check(lastBeforeHold && !lastBeforeHold.gap && !lastBeforeHold.ba,
+        harness.check(!lastBeforeHold.gap && !lastBeforeHold.ba,
           "expected clean open measured bucket before helper hold")
         harness.beforeHoldBucketT = lastBeforeHold.t
         harness.beforeWatchdogNotBefore = store.amdBgNotBeforeMs
