@@ -90,10 +90,11 @@ ShellRoot {
       generation: store.gpuControlGeneration, monoMs: mono2, ts: now + 1, payload: "gpu_busy_percent=30", drm: null }))
     check(store.gpuProcessRows.length === 0 && store.discreteDrmPrev === null && store.amdCollectionState === "fresh",
       "drm:null retained stale DRM rows")
-    // Malformed / unknown state / invalid JSON / future & past helper timestamps must be rejected identically for display and history.
+    // Malformed / unknown / non-string state / invalid JSON / future & past helper timestamps must be rejected identically for display and history.
     var gapBefore = store.gpuGapMs
     var lastHistBefore = store.lastGpuHistoryMs
     for (var bad of ["not-json", JSON.stringify({ ok: true, vendor: "amd", state: "bogus" }),
+                     JSON.stringify({ ok: true, vendor: "amd", state: ["failed"], pm: "active", generation: store.gpuControlGeneration, monoMs: Math.floor(mono2), ts: now + 1, payload: "gpu_busy_percent=99" }),
                      JSON.stringify({ ok: true, vendor: "amd", state: "fresh", generation: store.gpuControlGeneration, monoMs: mono2, ts: now + 1, payload: "" }),
                      JSON.stringify({ ok: true, vendor: "amd", state: "fresh", pm: "active", generation: store.gpuControlGeneration, monoMs: Math.floor(mono2) + 300000, ts: now + 300, payload: "gpu_busy_percent=99" }),
                      JSON.stringify({ ok: true, vendor: "amd", state: "fresh", pm: "active", generation: store.gpuControlGeneration, monoMs: Math.floor(mono2) - 500, ts: now + 1, payload: "gpu_busy_percent=99" })]) {
@@ -403,10 +404,29 @@ ShellRoot {
         harness.waitUntil = harness.ticks + 8
         harness.phase = 18
       } else if (harness.phase === 18 && harness.ticks >= harness.waitUntil && store.amdCollectionState === "fresh") {
+        // First verify an in-flight helper blocks demand=2 publication until it settles and commits cooldown.
+        harness.beforeWatchdogNotBefore = store.amdBgNotBeforeMs
+        sleepHelper.setText("1\n")
+        store.pollDiscreteGpu()
+        store.setViewer("bg", { idle: false, locked: false }) // 1 -> 2 while helper is still collecting
+        controlSnap.reload(); controlSnap.waitForJob()
+        harness.check(store.amdControlDemand === 2 && controlSnap.text().trim().split("\t")[3] === "0",
+          "background demand=2 published while helper was still in flight: " + controlSnap.text())
+        harness.waitUntil = harness.ticks + 15
+        harness.phase = 181
+      } else if (harness.phase === 181 && ((controlSnap.reload(), controlSnap.waitForJob(), controlSnap.text().trim().split("\t")[3] === "2") || harness.ticks >= harness.waitUntil)) {
+        controlSnap.reload(); controlSnap.waitForJob()
+        var settledCols = controlSnap.text().trim().split("\t")
+        harness.check(settledCols[3] === "2" && Number(settledCols[9]) > harness.beforeWatchdogNotBefore,
+          "settled cancelled helper did not commit cooldown before restoring demand=2: " + controlSnap.text())
+        // Now reopen GPU tab and test real 6-second helper watchdog timeout on a sleeping helper.
+        store.setViewer("bg", { open: true, gpuTab: true })
+        harness.waitUntil = harness.ticks + 8
+        harness.phase = 182
+      } else if (harness.phase === 182 && harness.ticks >= harness.waitUntil && store.amdCollectionState === "fresh") {
         store.gpuProcessRows = [{ pid: 99, comm: "stale-timeout", busy: 12, dedicated: 100, shared: 0 }]
         store.discreteDrmPrev = { sentinel: 99 }
         harness.beforeWatchdogNotBefore = store.amdBgNotBeforeMs
-        sleepHelper.setText("1\n")
         store.pollDiscreteGpu()
         harness.waitUntil = harness.ticks + 75
         harness.phase = 19
@@ -465,8 +485,39 @@ ShellRoot {
       } else if (harness.phase === 25 && harness.ticks >= harness.waitUntil && !chmodProc.running) {
         harness.check(store.gpuControlWriteFailed === false && store.streamGpuDisabled === false,
           "control write recovery did not restore healthy control")
+        // Phase 26: also test explicit failed-write locked 2 -> 0 transition without manual restartStream().
+        store.applySettings({ barIntervalMs: 250, panelIntervalMs: 500, integratedGpuDevice: "none", amdBackgroundHistory: true })
+        store.setGpu(harness.target("card0"))
+        store.setViewer("bg", { idle: false, locked: false }) // demand = 2
+        harness.waitUntil = harness.ticks + 8
+        harness.phase = 26
+      } else if (harness.phase === 26 && harness.ticks >= harness.waitUntil && store.streamLive && store.amdControlDemand === 2) {
+        harness.streamPid = store.streamProcessId
+        chmodProc.command = ["chmod", "500", "--", store.gpuControlDirectory]
+        chmodProc.running = true
+        harness.waitUntil = harness.ticks + 3
+        harness.phase = 27
+      } else if (harness.phase === 27 && harness.ticks >= harness.waitUntil && !chmodProc.running) {
+        store.setViewer("bg", { idle: true, locked: true }) // 2 -> 0 with failed write
+        harness.check(store.amdControlDemand === 0 && store.gpuControlWriteFailed === true && store.streamGpuDisabled === true,
+          "locked 2->0 failed write did not disable GPU fail-closed")
+        harness.waitUntil = harness.ticks + 12
+        harness.phase = 28
+      } else if (harness.phase === 28 && harness.ticks >= harness.waitUntil && store.streamLive && store.streamProcessId !== harness.streamPid) {
+        harness.check(store.sample && store.sample.gpu === null, "locked 2->0 replacement emitted GPU data")
+        harness.inspectStreamCmdline()
+        harness.waitUntil = harness.ticks + 3
+        harness.phase = 29
+      } else if (harness.phase === 29 && harness.ticks >= harness.waitUntil && !cmdlineProc.running) {
+        harness.check(harness.lastStreamCmdline.indexOf("--control") < 0,
+          "locked 2->0 replacement kept --control: " + harness.lastStreamCmdline)
+        chmodProc.command = ["chmod", "700", "--", store.gpuControlDirectory]
+        chmodProc.running = true
+        harness.waitUntil = harness.ticks + 3
+        harness.phase = 30
+      } else if (harness.phase === 30 && harness.ticks >= harness.waitUntil && !chmodProc.running) {
         store.clearViewer("bg")
-        console.log("QGPUPOWER ok (strict hidden, background AMD history, atomic viewers, helper isolation, watchdog timeout, restart cooldown, lock safeguard, lease-expiry recovery, guard recovery, all history load orders)")
+        console.log("QGPUPOWER ok (strict hidden, background AMD history, atomic viewers, helper isolation, in-flight helper guard, watchdog timeout, restart cooldown, 1->0 & 2->0 lock safeguards, lease-expiry recovery, guard recovery, all history load orders)")
         Qt.quit()
       }
     }

@@ -211,6 +211,12 @@ test("history accepts stable identity across boots and legacy names only within 
   assert.equal(matches(load(1, 990, "card0")), false);
   assert.equal(matches(load(2, 990, "name:card1")), true);
   assert.equal(matches(load(2, 900, "name:card1")), false);
+  // Same-boot legacy fallback GPU tag (pre-vendor-qualified) migrates without permitting cross-vendor contamination.
+  const amdFallback = Model.gpuHistoryTag({ card: "card0", vendor: "amd", deviceId: "0000:03:00.0" });
+  const intelFallback = Model.gpuHistoryTag({ card: "card0", vendor: "intel", deviceId: "0000:03:00.0" });
+  assert.equal(Model.historySeriesMatches(load(2, 990, "name:card0@0000:03:00.0"), "gpu", amdFallback, "card0", 950), true);
+  assert.equal(Model.historySeriesMatches(load(2, 900, "name:card0@0000:03:00.0"), "gpu", amdFallback, "card0", 950), false);
+  assert.equal(Model.historySeriesMatches(load(2, 990, amdFallback), "gpu", intelFallback, "card0", 950), false);
   assert.equal(matches(load(1, 99999, "card1")), false); // untrustworthy future save time
   const legacy = load(1, 900, "card1");
   assert.equal(Model.historySeriesMatches(legacy, "cpu", "", "", 950), true);

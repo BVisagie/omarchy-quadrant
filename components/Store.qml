@@ -310,6 +310,18 @@ Item {
     }
   }
 
+  function hasOutstandingAmdHelper() {
+    return !!(gpu && gpu.vendor === "amd"
+      && discreteGpuProc.collecting
+      && discreteGpuProc.activeDeviceKey === Model.gpuRuntimeKey(gpu))
+  }
+
+  function invalidateGpuClock() {
+    gpuPolicyNowMs = 0
+    if (gpu && gpu.vendor === "amd") amdBgGuardPending = true
+    writeGpuControl()
+  }
+
   function recordAmdAttempt(attemptMs, deadlineMs, allowRestart) {
     if (!gpu || gpu.vendor !== "amd") return
     var attempt = Math.floor(Number(attemptMs) || 0)
@@ -370,7 +382,9 @@ Item {
       return false
     }
     var expires = Math.floor(nowMs) + 6000
-    var effectiveDemand = amdBgGuardPending ? 0 : amdControlDemand
+    var effectiveDemand = amdBgGuardPending ? 0
+      : (amdControlDemand === 2 && hasOutstandingAmdHelper()) ? 0
+      : amdControlDemand
     gpuControlPendingExpiryMs = expires
     gpuControlPendingDemand = effectiveDemand
     gpuControlPendingIntegrated = integratedControlWanted
@@ -482,7 +496,9 @@ Item {
     path: store.gpuControlNeeded ? (Quickshell.env("QUADRANT_UPTIME_PATH") || "/proc/uptime") : ""
     printErrors: false
     onLoaded: {
-      var value = Math.round(Number(text().split(" ")[0]) * 1000)
+      var raw = text().trim().split(/\s+/)[0] || ""
+      var valid = /^[0-9]+(?:\.[0-9]{1,2})?$/.test(raw)
+      var value = valid ? Math.round(Number(raw) * 1000) : 0
       if (isFinite(value) && value > 0) {
         gpuPolicyElapsed.restartMs()
         store.gpuPolicyNowMs = value
@@ -503,8 +519,11 @@ Item {
           }
         }
         store.updateGpuControl()
+      } else {
+        store.invalidateGpuClock()
       }
     }
+    onLoadFailed: store.invalidateGpuClock()
   }
   Timer {
     interval: 1000
@@ -1896,7 +1915,8 @@ Item {
 
   function validateAmdHelperReceipt(data, launchMs, settlementMs) {
     if (!data || data.ok !== true || data.vendor !== "amd"
-        || !/^(fresh|held|sleeping|transitioning|failed)$/.test(String(data.state || "")))
+        || typeof data.state !== "string"
+        || !/^(fresh|held|sleeping|transitioning|failed)$/.test(data.state))
       return { valid: false, nonTelemetry: false, trustedMono: 0, error: "GPU sample failed" }
     if (data.state === "held" || data.state === "sleeping" || data.state === "transitioning")
       return { valid: true, nonTelemetry: true, trustedMono: 0, state: data.state }
@@ -1907,6 +1927,8 @@ Item {
       var pmValid = typeof data.pm === "string" && data.pm !== ""
       return { valid: true, nonTelemetry: false, trustedMono: monoValid && pmValid ? data.monoMs : 0, state: "failed" }
     }
+    if (data.state !== "fresh")
+      return { valid: false, nonTelemetry: false, trustedMono: 0, error: "GPU sample failed" }
     if (typeof data.ts !== "number" || !isFinite(data.ts) || !(data.ts > 0) || !monoValid)
       return { valid: false, nonTelemetry: false, trustedMono: 0, error: "GPU acquisition time is unavailable" }
     if (typeof data.payload !== "string")
@@ -1974,6 +1996,10 @@ Item {
       }
       return
     }
+    if (receipt.state !== "fresh" || data.state !== "fresh") {
+      failAmdHelper("GPU sample failed")
+      return
+    }
     if (!Model.gpuReadingAfterGap({ acquiredMs: data.monoMs, acquiredAt: data.ts }, gpuGapMs, gpuGapAt)) return
     var live = receipt.live || { kind: "amd" }
     live = applyDrmOverlay(data, "discrete", live)
@@ -2019,6 +2045,10 @@ Item {
           policyUptime.reload()
         }
       }
+      // If background demand was held at 0 while this helper was in flight,
+      // republish demand=2 now that settlement cooldown is committed.
+      if (amdControlDemand === 2 && !amdBgGuardPending && gpuControlPublishedDemand !== 2)
+        writeGpuControl()
     }
 
     if (cancelled || !matchesContext || !discretePollWanted) return

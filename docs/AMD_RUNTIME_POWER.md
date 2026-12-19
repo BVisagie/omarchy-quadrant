@@ -315,7 +315,7 @@ script should not enable runtime PM or write system configuration for a test.
 
 | Patched case | Expected evidence |
 | --- | --- |
-| All GPU views hidden on every monitor | Telemetry stops; supported idle suspend remains possible; unrelated samples continue |
+| All GPU views hidden on every monitor | With Background AMD GPU history on (default), only stream-native busy/VRAM reads run at the paced background cadence (no helper launches) while active and PM-eligible, and stop on screen lock or sleep/transition; with Background AMD GPU history off, all GPU telemetry stops; supported idle suspend remains possible; unrelated samples continue |
 | GPU bar visible, detail closed | The chosen held/sleeping policy is visible; collection does not prevent baseline-supported idle suspend |
 | GPU detail visible, including settings opened over it | The documented detail policy applies; no second independent collection loop |
 | CPU/iGPU and Hardware views | Each physical GPU follows its own demand; generic sensor reads do not bypass the gate |

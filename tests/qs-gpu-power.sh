@@ -8,7 +8,7 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/tree" "$work/runtime" "$work/state"
-cp -r components scripts lib Service.qml "$work/tree/"
+cp -R components scripts lib Service.qml "$work/tree/"
 cp tests/qs/gpu-power.qml "$work/tree/shell.qml"
 for card in card0 card1; do
   dev="$work/sys/class/drm/$card/device"
@@ -51,4 +51,97 @@ if ! rg -q 'QGPUPOWER ok' "$work/log" || rg -v 'FileView.*Write of .*quadrant-co
 fi
 [[ -s $work/sys/monitoring && ! -s $work/sys/vendor-requests ]] || { echo "unexpected GPU helper during Hardware viewing"; exit 1; }
 rg 'QGPUPOWER' "$work/log"
+
+# Verify real clock failure (invalid uptime content and unreadable/missing file)
+# invalidates gpuPolicyNowMs, actively revokes the control file, refuses to renew
+# a lease on restart, and recovers conservatively when the clock returns.
+printf '100.00 0.00\n' > "$work/uptime"
+cat > "$work/tree/clock-shell.qml" <<'QML'
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import "components" as Components
+
+ShellRoot {
+  id: root
+  property int phase: 0
+  property int ticks: 0
+  property int waitUntil: 0
+  property string sysRoot: Quickshell.env("QUADRANT_SYS_PATH")
+  property string uptimePath: Quickshell.env("QUADRANT_UPTIME_PATH")
+  Components.Store {
+    id: store
+    settingsRaw: ({ barIntervalMs: 250, panelIntervalMs: 500, integratedGpuDevice: "none", amdBackgroundHistory: true })
+    saveIntervalMs: 60000
+  }
+  FileView { id: controlSnap; path: store.gpuControlPath; blockLoading: true; printErrors: false }
+  FileView { id: uptimeFile; path: root.uptimePath; atomicWrites: true; blockWrites: true; printErrors: false }
+  Process { id: rmProc }
+  function check(ok, msg) {
+    if (ok) return
+    console.error("QGPUCLOCK fail phase=" + phase + " " + msg)
+    Qt.quit()
+    throw new Error(msg)
+  }
+  Timer {
+    interval: 100
+    running: true
+    repeat: true
+    onTriggered: {
+      root.ticks++
+      root.check(root.ticks < 120, "clock test deadline exceeded")
+      if (root.phase === 0) {
+        if (!store.gpuTopologyReady || !store.streamLive) return
+        store.setGpu({ card: "card0", vendor: "amd", deviceId: "0000:03:00.0", slot: "0000:03:00.0",
+          path: root.sysRoot + "/class/drm/card0/device" })
+        root.waitUntil = root.ticks + 12
+        root.phase = 1
+      } else if (root.phase === 1 && root.ticks >= root.waitUntil && store.gpuControlLastLeaseExpiryMs > 0) {
+        controlSnap.reload(); controlSnap.waitForJob()
+        root.check(controlSnap.text().trim().split("\t")[3] === "2", "initial demand=2 lease missing")
+        uptimeFile.setText("bad\n")
+        root.waitUntil = root.ticks + 14
+        root.phase = 2
+      } else if (root.phase === 2 && root.ticks >= root.waitUntil) {
+        controlSnap.reload(); controlSnap.waitForJob()
+        root.check(store.gpuPolicyNowMs === 0 && store.amdBgGuardPending === true && controlSnap.text() === "",
+          "invalid uptime did not invalidate clock and revoke control: " + controlSnap.text())
+        store.restartStream()
+        controlSnap.reload(); controlSnap.waitForJob()
+        root.check(controlSnap.text() === "" && store.gpuControlLastLeaseExpiryMs === 0,
+          "restart renewed lease during invalid clock")
+        uptimeFile.setText("110.00 0.00\n")
+        root.waitUntil = root.ticks + 14
+        root.phase = 3
+      } else if (root.phase === 3 && root.ticks >= root.waitUntil) {
+        controlSnap.reload(); controlSnap.waitForJob()
+        var cols = controlSnap.text().trim().split("\t")
+        root.check(store.gpuPolicyNowMs === 110000 && store.amdBgGuardPending === false && cols[3] === "2" && Number(cols[9]) >= 120000,
+          "clock recovery did not restore demand=2 with conservative deadline: " + controlSnap.text())
+        rmProc.command = ["rm", "-f", "--", root.uptimePath]
+        rmProc.running = true
+        root.waitUntil = root.ticks + 15
+        root.phase = 4
+      } else if (root.phase === 4 && root.ticks >= root.waitUntil && !rmProc.running) {
+        controlSnap.reload(); controlSnap.waitForJob()
+        root.check(store.gpuPolicyNowMs === 0 && store.amdBgGuardPending === true && controlSnap.text() === "",
+          "missing uptime file (onLoadFailed) did not invalidate clock and revoke control: " + controlSnap.text())
+        console.log("QGPUCLOCK ok")
+        Qt.quit()
+      }
+    }
+  }
+}
+QML
+if ! QT_QPA_PLATFORM=offscreen QT_QPA_PLATFORMTHEME="" XDG_STATE_HOME="$work/state" XDG_RUNTIME_DIR="$work/runtime" \
+  QUADRANT_SYS_PATH="$work/sys" QUADRANT_PROC_PATH="$work/proc" QUADRANT_UPTIME_PATH="$work/uptime" \
+  timeout --kill-after=2s 20 quickshell -p "$work/tree/clock-shell.qml" > "$work/clock.log" 2>&1; then
+  cat "$work/clock.log"
+  exit 1
+fi
+if ! rg -q 'QGPUCLOCK ok' "$work/clock.log" || rg -iq 'error|referenceerror|typeerror|binding loop' "$work/clock.log"; then
+  cat "$work/clock.log"
+  exit 1
+fi
+rg 'QGPUCLOCK' "$work/clock.log"
 echo "qs-gpu-power: ok"
