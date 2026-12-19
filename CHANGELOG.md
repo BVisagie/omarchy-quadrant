@@ -1,5 +1,47 @@
 # Changelog
 
+## 1.4.1 — 2026-12-19
+
+### Added
+
+- **Background AMD GPU history**: dedicated AMD GPUs now keep recording 1-hour
+  busy and VRAM history while the GPU bar segment is off or the bar is
+  auto-hidden, using the zero-fork stream at a target 10-second cadence (or
+  `autosuspend_delay_ms + 2 s`, up to 58 s delay) without launching `gpu-stats`
+  or touching power/clock/sensor files. Controlled by the new **Background AMD
+  GPU history** toggle (`amdBackgroundHistory`, on by default) in **Settings**.
+  Collection skips reads whenever runtime PM reports sleep, transition,
+  unknown/missing status, or an unsupported delay, and pauses on screen lock.
+  NVIDIA GPUs remain visibility-gated.
+- **GPU history status notice**: the **GPU** tab displays a concise note when
+  background history is off, paused by runtime-PM policy, or visibility-gated
+  (such as on NVIDIA).
+
+### Fixed
+
+- **Sparse GPU 1-hour histogram**: suppression boundaries now use additive v2
+  `bb`/`ba` bucket boundary markers instead of poisoning whole 10-second
+  buckets, preserving real opening and closing readings from short GPU visits
+  while keeping graph runs and hover snapping cleanly broken across gaps and
+  explicit breaks, and surviving history reloads and merges across all load
+  orders.
+- **Restart-safe AMD cooldown & fail-closed control**: extended the AMD control
+  protocol to 11 columns with synchronous writes (`blockWrites`), carrying
+  boot-time cooldown deadlines and last-attempt timestamps across stream
+  restarts, helper settlements, and dynamic PM delay changes; holds background
+  demand while an in-flight helper settles; fails closed immediately if a
+  restrictive control write fails or the boot clock becomes unavailable; and
+  recovers automatically once writes succeed or the prior lease expires.
+- **Atomic viewer transitions, packet filtering & helper isolation**: made
+  viewer and helper demand reconciliation atomic to prevent false generation
+  churn and gaps; centralized vendor/generation/path GPU packet filtering and
+  vendor-qualified fallback GPU history tags (preserving same-boot legacy
+  migration); cleared outgoing helper state before card switches; prevented
+  watchdog timeouts from being misclassified as intentional cancellations;
+  unified helper receipt validation across cooldown accounting and live/history
+  publication; and isolated helper failures and `drm: null` snapshots when the
+  native stream is fresh.
+
 ## 1.4.0 — 2026-12-17
 
 ### Added
