@@ -15,6 +15,8 @@ ShellRoot {
   property int generation: 0
   property int cpuCountBeforeLock: 0
   property double beforeWatchdogNotBefore: 0
+  property double beforeHoldBucketT: -1
+  property bool sawHeldTickDuringHold: false
   property string lastStreamCmdline: ""
   property string root: Quickshell.env("QUADRANT_SYS_PATH")
 
@@ -22,6 +24,11 @@ ShellRoot {
     id: store
     settingsRaw: ({ barIntervalMs: 250, panelIntervalMs: 500, integratedGpuDevice: "none", amdBackgroundHistory: false })
     saveIntervalMs: 60000
+    onSampleChanged: {
+      if (sample && sample.gpu && sample.gpu.kind === "amd" && sample.gpu.state === "held"
+          && sample.gpu.generation === gpuControlGeneration)
+        harness.sawHeldTickDuringHold = true
+    }
   }
   Component { id: serviceComponent; Service {} }
   Process { id: chmodProc }
@@ -41,6 +48,7 @@ ShellRoot {
   FileView { id: controlSnap; path: store.gpuControlPath; blockLoading: true; printErrors: false }
   FileView { id: monitoring; path: harness.root + "/monitoring"; blockWrites: true; printErrors: false }
   FileView { id: sleepHelper; path: harness.root + "/sleep-helper"; blockWrites: true; printErrors: false }
+  FileView { id: sleepHelperReady; path: harness.root + "/sleep-helper-ready"; blockLoading: true; blockWrites: true; printErrors: false }
   FileView { id: status; path: harness.root + "/class/drm/card0/device/power/runtime_status"; atomicWrites: true; blockWrites: true; printErrors: false }
   FileView { id: status1; path: harness.root + "/class/drm/card1/device/power/runtime_status"; atomicWrites: true; blockWrites: true; printErrors: false }
   FileView { id: busy; path: harness.root + "/class/drm/card0/device/gpu_busy_percent"; atomicWrites: true; blockWrites: true; printErrors: false }
@@ -404,23 +412,36 @@ ShellRoot {
         harness.waitUntil = harness.ticks + 8
         harness.phase = 18
       } else if (harness.phase === 18 && harness.ticks >= harness.waitUntil && store.amdCollectionState === "fresh") {
-        // First verify an in-flight helper (even one ignoring SIGTERM until SIGKILL) blocks demand=2
+        // Wait for the first 6s of a 10s bucket so trap-ready + held tick + 1s SIGKILL + reopen
+        // deterministically complete inside the SAME 10-second bucket!
+        if ((Date.now() / 1000) % 10 >= 6) return
+        // First verify an in-flight helper (ignoring SIGTERM until SIGKILL) blocks demand=2
         // without marking a false gap or poisoning the open histogram bucket when held ticks arrive.
         var lastBeforeHold = store.gpuLong.length ? store.gpuLong[store.gpuLong.length - 1] : null
         harness.check(lastBeforeHold && !lastBeforeHold.gap && !lastBeforeHold.ba,
           "expected clean open measured bucket before helper hold")
+        harness.beforeHoldBucketT = lastBeforeHold.t
         harness.beforeWatchdogNotBefore = store.amdBgNotBeforeMs
+        sleepHelperReady.setText("")
         sleepHelper.setText("ignore-term\n")
         store.pollDiscreteGpu()
-        store.setViewer("bg", { idle: false, locked: false }) // 1 -> 2 while helper is still collecting
+        harness.waitUntil = harness.ticks + 15
+        harness.phase = 179
+      } else if (harness.phase === 179 && ((sleepHelperReady.reload(), sleepHelperReady.waitForJob(), sleepHelperReady.text().trim() === "ready") || harness.ticks >= harness.waitUntil)) {
+        sleepHelperReady.reload(); sleepHelperReady.waitForJob()
+        harness.check(sleepHelperReady.text().trim() === "ready",
+          "SIGTERM-ignoring helper never reached ready marker before cancel")
+        harness.sawHeldTickDuringHold = false
+        store.setViewer("bg", { idle: false, locked: false }) // 1 -> 2 while helper has trap installed
         controlSnap.reload(); controlSnap.waitForJob()
         harness.check(store.amdControlDemand === 2 && controlSnap.text().trim().split("\t")[3] === "0",
           "background demand=2 published while helper was still in flight: " + controlSnap.text())
-        harness.waitUntil = harness.ticks + 6 // let >=2 250ms stream ticks emit state="held" during settlement
+        harness.waitUntil = harness.ticks + 12
         harness.phase = 180
-      } else if (harness.phase === 180 && harness.ticks >= harness.waitUntil) {
+      } else if (harness.phase === 180 && (harness.sawHeldTickDuringHold || harness.ticks >= harness.waitUntil)) {
+        harness.check(harness.sawHeldTickDuringHold, "no matching-generation held tick arrived during helper-settlement hold")
         var duringHold = store.gpuLong.length ? store.gpuLong[store.gpuLong.length - 1] : null
-        harness.check(duringHold && !duringHold.gap && !duringHold.ba,
+        harness.check(duringHold && duringHold.t === harness.beforeHoldBucketT && !duringHold.gap && !duringHold.ba,
           "helper-settlement hold marked a false gap on measured bucket: " + JSON.stringify(duringHold))
         harness.waitUntil = harness.ticks + 15
         harness.phase = 181
@@ -430,17 +451,17 @@ ShellRoot {
         harness.check(settledCols[3] === "2" && Number(settledCols[9]) > harness.beforeWatchdogNotBefore,
           "settled cancelled helper did not commit cooldown before restoring demand=2: " + controlSnap.text())
         var afterHold = store.gpuLong.length ? store.gpuLong[store.gpuLong.length - 1] : null
-        harness.check(afterHold && !afterHold.gap && !afterHold.ba,
+        harness.check(afterHold && afterHold.t === harness.beforeHoldBucketT && !afterHold.gap && !afterHold.ba,
           "settled helper hold poisoned measured bucket: " + JSON.stringify(afterHold))
-        // Now reopen GPU tab and test real 6-second helper watchdog timeout on a sleeping helper.
+        // Reopen GPU tab within the SAME 10s bucket and verify it does NOT turn into gap:1.
         sleepHelper.setText("1\n")
         store.setViewer("bg", { open: true, gpuTab: true })
-        harness.waitUntil = harness.ticks + 8
+        harness.waitUntil = harness.ticks + 4
         harness.phase = 182
       } else if (harness.phase === 182 && harness.ticks >= harness.waitUntil && store.amdCollectionState === "fresh") {
         var reopenedBucket = store.gpuLong.length ? store.gpuLong[store.gpuLong.length - 1] : null
-        harness.check(reopenedBucket && !reopenedBucket.gap,
-          "reopening after helper-settlement hold poisoned bucket: " + JSON.stringify(reopenedBucket))
+        harness.check(reopenedBucket && reopenedBucket.t === harness.beforeHoldBucketT && !reopenedBucket.gap && !reopenedBucket.ba,
+          "reopening in same bucket after helper-settlement hold poisoned bucket: " + JSON.stringify(reopenedBucket))
         store.gpuProcessRows = [{ pid: 99, comm: "stale-timeout", busy: 12, dedicated: 100, shared: 0 }]
         store.discreteDrmPrev = { sentinel: 99 }
         harness.beforeWatchdogNotBefore = store.amdBgNotBeforeMs

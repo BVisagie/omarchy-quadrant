@@ -925,7 +925,7 @@ Item {
   }
 
   readonly property var gpuDetailLive: gpu && gpu.vendor === "amd" ? discreteGpuLive : gpuLive
-  readonly property string gpuDetailAge: gpu && gpu.vendor === "amd" && discreteGpuLive && discreteGpuLive.acquiredMs > 0
+  readonly property string gpuDetailAge: gpu && gpu.vendor === "amd" && discreteGpuLive && discreteGpuLive.acquiredMs > 0 && gpuPolicyNowMs > 0
     ? "last read " + Math.floor(Math.max(0, gpuPolicyNowMs - discreteGpuLive.acquiredMs) / 1000) + "s ago" : ""
 
   // ---- disk / interface selection --------------------------------------
